@@ -475,7 +475,7 @@ func verifyVPK(data []byte, files map[string][]byte) error {
 	}
 	for name, e := range entries {
 		want, ok := files[name]
-		if !ok || e.archive != 0x7fff || e.preload != 0 || dataStart+e.offset+e.size > len(data) ||
+		if !ok || e.archive != 0x7fff || len(e.preload) != 0 || dataStart+e.offset+e.size > len(data) ||
 			!bytes.Equal(data[dataStart+e.offset:dataStart+e.offset+e.size], want) {
 			return fmt.Errorf("VPK verification failed for %s", name)
 		}
@@ -483,15 +483,20 @@ func verifyVPK(data []byte, files map[string][]byte) error {
 	return nil
 }
 
-type vpkEntry struct{ archive, preload, offset, size int }
+type vpkEntry struct {
+	archive, offset, size int
+	crc                   uint32
+	preload               []byte
+}
 
 func readVPKEntries(data []byte) (map[string]vpkEntry, int, error) {
-	if len(data) < 28 || binary.LittleEndian.Uint32(data[:4]) != 0x55aa1234 {
+	if len(data) < 28 || binary.LittleEndian.Uint32(data[:4]) != 0x55aa1234 ||
+		binary.LittleEndian.Uint32(data[4:8]) != 2 {
 		return nil, 0, fmt.Errorf("invalid VPK header")
 	}
 	treeLen := int(binary.LittleEndian.Uint32(data[8:12]))
 	p, end := 28, 28+treeLen
-	if end > len(data) {
+	if treeLen < 0 || end < p || end > len(data) {
 		return nil, 0, fmt.Errorf("truncated VPK tree")
 	}
 	readString := func() (string, error) {
@@ -529,11 +534,19 @@ func readVPKEntries(data []byte) (map[string]vpkEntry, int, error) {
 					return nil, 0, fmt.Errorf("truncated VPK entry")
 				}
 				pre := int(binary.LittleEndian.Uint16(data[p+4 : p+6]))
+				if binary.LittleEndian.Uint16(data[p+16:p+18]) != 0xffff || pre > end-p-18 {
+					return nil, 0, fmt.Errorf("invalid VPK entry for %s/%s.%s", dir, stem, ext)
+				}
+				crc := binary.LittleEndian.Uint32(data[p : p+4])
 				arc := int(binary.LittleEndian.Uint16(data[p+6 : p+8]))
 				off := int(binary.LittleEndian.Uint32(data[p+8 : p+12]))
 				size := int(binary.LittleEndian.Uint32(data[p+12 : p+16]))
+				name := dir + "/" + stem + "." + ext
+				if _, exists := out[name]; exists {
+					return nil, 0, fmt.Errorf("duplicate VPK entry %s", name)
+				}
+				out[name] = vpkEntry{archive: arc, offset: off, size: size, crc: crc, preload: data[p+18 : p+18+pre]}
 				p += 18 + pre
-				out[dir+"/"+stem+"."+ext] = vpkEntry{arc, pre, off, size}
 			}
 		}
 	}

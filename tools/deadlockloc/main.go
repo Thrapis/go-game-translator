@@ -11,6 +11,7 @@
 //	deadlockloc xliff -in E:\Localization\Deadlock -source en -target be -out <dir>
 //	deadlockloc xliff -in E:\Localization\Deadlock -source en -target ru -out <dir>
 //	deadlockloc pack -in E:\Localization\Deadlock -out <pak_dir.vpk>
+//	deadlockloc extract -qr -out <new-project-folder>
 //
 // One .xlf per file group (citadel_main.xlf, accolades.xlf, ...). The unit id
 // is the token key, the note is the key too. If the target language has files
@@ -64,6 +65,10 @@ func main() {
 		err = runXLIFF(os.Args[2:])
 	case "pack":
 		err = runPack(os.Args[2:])
+	case "extract":
+		err = runExtract(os.Args[2:])
+	case "update":
+		err = runUpdate(os.Args[2:])
 	default:
 		usage()
 		os.Exit(2)
@@ -78,6 +83,9 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  deadlockloc xliff -in <project> -source en -target be -out <dir>")
 	fmt.Fprintln(os.Stderr, "  deadlockloc pack -in <project> -out <pak_dir.vpk> [-xliff <dir>] [-images <dir>]")
+	fmt.Fprintln(os.Stderr, "  deadlockloc extract -out <new-project-folder> [-languages en,ru,uk,pl] [-qr] [-manifest <id>]")
+	fmt.Fprintln(os.Stderr, "  deadlockloc extract -out <new-project-folder> [-tracking | -in <localization-dir> [-vpk <pak01_dir.vpk>]]")
+	fmt.Fprintln(os.Stderr, "  deadlockloc update -in <new-project-folder> -prev <old-en-be-out> [-out <new-en-be-out>]")
 }
 
 func runXLIFF(args []string) error {

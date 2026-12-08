@@ -84,4 +84,7 @@ func TestBuildVSVG(t *testing.T) {
 		!bytes.Equal(got[len(got)-len("<svg/>"):], []byte("<svg/>")) {
 		t.Fatalf("invalid compiled VSVG: %x", got)
 	}
+	if decoded := editableVector(got); string(decoded) != "<svg/>" {
+		t.Fatalf("editable SVG = %q", decoded)
+	}
 }

@@ -29,3 +29,6 @@ third_party/lingvanex-server/*
 # Local run configs (keep the checked-in *.example.yaml templates)
 /config/*.yaml
 !/config/*.example.yaml
+
+# Local Steam depot downloads
+/temp/
