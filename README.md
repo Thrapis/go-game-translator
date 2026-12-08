@@ -191,10 +191,12 @@ internal/
     tcoaal / cyberpunk2077 / taleworld / titanquest
   wolvenkit            WolvenKit JSON reader + byte-exact string splicer
   xliff                XLIFF 1.2 reader/writer with locked <ph> markup
+  valvekv              Valve KeyValues text reader (Source 2 localization files)
   textutil             small string helpers
   plugins              blank-imports every game/format/backend to register them
 tools/csvsplit         inspection helper (combined dialogue.csv -> section files)
 tools/cp77loc          Cyberpunk 2077 WolvenKit JSON <-> Crowdin CSV / XLIFF converter
+tools/deadlockloc      Deadlock localization -> XLIFF; Belarusian XLIFF and artwork -> VPK
 ```
 
 A section-aware format keeps the document skeleton in `extract.Settings.Extra`

@@ -1,6 +1,8 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides guidance to coding agents working in this repository.
+
+For code reviews, follow [the shared reviewer instructions](agents/code-reviewer.md).
 
 ## What this is
 
@@ -33,11 +35,21 @@ go run ./tools/cp77loc ref -in <raw> -ref-lang-dir en-us -out <xliff-ru-en> [-ex
 go run ./tools/cp77loc update -in <raw> -prev <old xliff-be> -out <new> [-extra-from cz-cz] [-delta <csv>] [-fill <csv>]   # new game version: carry translations over by unchanged source
 go run ./tools/cp77loc port -from <be-json> -template <raw> -out <be-cz> [-report <csv>]   # translated ru-ru onto cz-cz (mod replacing Czech); each female/male slot mirrors ru-ru, empty where ru-ru has no text
 go run ./tools/cp77loc verify -in <raw>      # every string re-encoded must be byte-identical
+
+# Deadlock: project folder with en/ ru/ uk/ pl/ copies of resource/localization -> one .xlf per file group
+go run ./tools/deadlockloc xliff -in <project> -source en -target be -out <xliff/en-be>   # target folder absent: no targets
+go run ./tools/deadlockloc xliff -in <project> -source en -target ru -out <xliff/en-ru>   # official loc as final reference
+go run ./tools/deadlockloc pack -in <project> -out <path/to/pak90_dir.vpk>  # optional: -xliff <dir> -images <dir>
 ```
 
 Real `config/*.yaml` files are gitignored; only `config/*.example.yaml` templates
 are checked in. Copy an example, edit paths, drop `.example`. `.vscode/launch.json`
 has a ready debug target pointing at `config/tcoaal.ru-be.yaml`.
+
+Deadlock Belarusian noun tokens (keys ending in `:n`) need a `#|m|#` or
+`#|f|#` prefix in the target, even though English has none. Translators add
+it manually (for example, `#|m|#Вампір`). Preserve it during packing and
+do not treat it as a markup mismatch.
 
 Test suites need no network or server: the Lingvanex client tests use an
 `httptest` stub, translator tests use echo doubles.
