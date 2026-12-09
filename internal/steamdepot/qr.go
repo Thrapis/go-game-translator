@@ -16,8 +16,9 @@ import (
 const steamAuthURL = "https://api.steampowered.com/IAuthenticationService"
 
 type steamAccount struct {
-	name    string
-	refresh []byte
+	name     string
+	refresh  []byte
+	remember bool
 }
 
 type qrAuth struct {
@@ -39,18 +40,12 @@ func OpenQR(ctx context.Context, client *http.Client, appID, depotID uint32, man
 	if appID == 0 || depotID == 0 || show == nil {
 		return nil, errors.New("app ID, depot ID and a QR display are required")
 	}
-	if client == nil {
-		client = http.DefaultClient
-	}
-	wait, cancel := context.WithTimeout(ctx, 4*time.Minute)
-	auth := qrAuth{client: client, baseURL: steamAuthURL}
-	account, err := auth.approve(wait, show)
-	cancel()
+	login, err := NewQRLogin(client, show, false)
 	if err != nil {
-		return nil, fmt.Errorf("Steam Guard QR sign-in: %w", err)
+		return nil, err
 	}
-	defer clear(account.refresh)
-	return openDepot(ctx, client, appID, depotID, manifestID, account)
+	defer login.Close()
+	return login.Open(ctx, appID, depotID, manifestID)
 }
 
 func (a qrAuth) begin(ctx context.Context) (qrSession, error) {

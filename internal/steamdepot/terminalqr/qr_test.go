@@ -1,4 +1,4 @@
-package main
+package terminalqr
 
 import (
 	"crypto/sha256"

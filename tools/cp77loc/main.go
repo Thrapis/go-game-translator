@@ -3,6 +3,7 @@
 // the format the translator works on, and XLIFF 1.2 for review in a CAT tool.
 //
 //	cp77loc export -in raw -out flat          # JSON tree -> CSV tree
+//	cp77loc extract -in game -out raw         # local text archives -> WolvenKit JSON
 //	cp77loc xliff  -in flat-be -out xliff-be  # CSV tree -> XLIFF tree
 //	cp77loc import -template raw -in flat-be -out be   # CSV or XLIFF tree -> JSON tree
 //	cp77loc ref -in raw -ref-lang-dir en-us -out xliff-ru-en  # official loc as reference XLIFF
@@ -62,6 +63,8 @@ func main() {
 	}
 	var err error
 	switch cmd, args := os.Args[1], os.Args[2:]; cmd {
+	case "extract":
+		err = cmdExtract(args)
 	case "export":
 		err = cmdExport(args)
 	case "xliff":
@@ -87,6 +90,7 @@ func main() {
 
 func usage() {
 	fmt.Fprintln(os.Stderr, `usage:
+  cp77loc extract -in <archive tree root> -out <new json tree> [-wolvenkit <cli>] [-languages cz-cz,en-us,ru-ru,pl-pl,ua-ua]
   cp77loc export -in <raw json tree> -out <csv tree>
   cp77loc xliff -in <csv tree> -out <xliff tree> [-source-lang ru] [-target-lang be]
   cp77loc import -template <raw json tree> -in <translated csv or xliff tree> -out <json tree>

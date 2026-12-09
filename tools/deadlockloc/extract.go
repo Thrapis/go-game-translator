@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Thrapis/go-game-translator/internal/steamdepot"
+	"github.com/Thrapis/go-game-translator/internal/steamdepot/terminalqr"
 )
 
 const (
@@ -101,7 +102,7 @@ func runExtract(args []string) error {
 		var err error
 		if *qr {
 			depot, err = steamdepot.OpenQR(ctx, client, deadlockAppID, deadlockDepotID, *manifest, func(challenge string) error {
-				return showSteamQR(os.Stderr, challenge)
+				return terminalqr.Show(os.Stderr, challenge)
 			})
 		} else {
 			depot, err = steamdepot.OpenAnonymous(ctx, client, deadlockAppID, deadlockDepotID, *manifest)

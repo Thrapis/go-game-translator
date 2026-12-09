@@ -182,6 +182,20 @@ func unpackCM(data []byte) ([]byte, error) {
 	return unpacked, nil
 }
 
+type steamLogonError struct{ result uint64 }
+
+func (e steamLogonError) Error() string {
+	return fmt.Sprintf("Steam logon failed (result %d)", e.result)
+}
+
+func (e steamLogonError) rejectedCredential() bool {
+	switch e.result {
+	case 5, 26, 27, 126: // InvalidPassword, Revoked, Expired, CachedCredentialInvalid
+		return true
+	}
+	return false
+}
+
 func (cm *steamCM) logon(ctx context.Context, account steamAccount) (uint32, error) {
 	// SteamID for the public universe and anonymous-user account type.
 	cm.steamID = 1<<56 | 10<<52
@@ -191,7 +205,11 @@ func (cm *steamCM) logon(ctx context.Context, account steamAccount) (uint32, err
 		// Public universe, individual account, desktop instance. The server
 		// supplies the account ID after checking the approved token.
 		cm.steamID = 1<<56 | 1<<52 | 1<<32
-		body = appendNumber(body, 8, 0) // should_remember_password
+		var remember uint64
+		if account.remember {
+			remember = 1
+		}
+		body = appendNumber(body, 8, remember) // should_remember_password
 		body = appendBytes(body, 50, []byte(account.name))
 		body = appendNumber(body, 102, 1) // supports_rate_limit_response
 		body = appendBytes(body, 108, account.refresh)
@@ -218,7 +236,7 @@ func (cm *steamCM) logon(ctx context.Context, account steamAccount) (uint32, err
 		return 0, err
 	}
 	if result != resultOK || reply.steamID == 0 {
-		return 0, fmt.Errorf("Steam logon failed (result %d)", result)
+		return 0, steamLogonError{result: result}
 	}
 	cm.steamID, cm.sessionID = reply.steamID, reply.sessionID
 	return uint32(cell), nil

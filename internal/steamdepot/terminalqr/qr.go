@@ -1,4 +1,5 @@
-package main
+// Package terminalqr renders Steam Guard challenges in a terminal.
+package terminalqr
 
 import (
 	"errors"
@@ -11,7 +12,8 @@ import (
 // codewords and 20 error correction codewords, with no block interleaving.
 const steamQRSize = 33
 
-func showSteamQR(out io.Writer, challenge string) error {
+// Show displays the QR code for a Steam Guard challenge.
+func Show(out io.Writer, challenge string) error {
 	code, err := steamQR(challenge)
 	if err != nil {
 		return err

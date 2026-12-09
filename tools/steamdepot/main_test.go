@@ -1,42 +1,19 @@
 package main
 
-import (
-	"os"
-	"path/filepath"
-	"reflect"
-	"strings"
-	"testing"
-)
+import "testing"
 
-func TestDownloadParent(t *testing.T) {
-	root := t.TempDir()
-	t.Chdir(root)
-
-	override := filepath.Join(root, "custom")
-	if got, err := downloadParent(override); err != nil || got != override {
-		t.Fatalf("downloadParent(%q) = %q, %v", override, got, err)
+func TestParseJob(t *testing.T) {
+	job, err := parseJob(`2138330:2138330:123456=E:\Localization\ep1 files.txt`)
+	if err != nil || job.appID != 2138330 || job.depotID != 2138330 || job.manifestID != 123456 || job.listPath != `E:\Localization\ep1 files.txt` {
+		t.Fatalf("parseJob = %+v, %v", job, err)
 	}
-	if _, err := os.Stat(override); !os.IsNotExist(err) {
-		t.Fatalf("explicit parent should remain untouched, stat error = %v", err)
+	job, err = parseJob("1091500:1091501")
+	if err != nil || job.appID != 1091500 || job.depotID != 1091501 || job.manifestID != 0 || job.listPath != "" {
+		t.Fatalf("parseJob = %+v, %v", job, err)
 	}
-
-	got, err := downloadParent("")
-	want := filepath.Join(root, "temp")
-	if err != nil || got != want {
-		t.Fatalf("downloadParent(\"\") = %q, %v; want %q", got, err, want)
-	}
-	if info, err := os.Stat(got); err != nil || !info.IsDir() {
-		t.Fatalf("default parent was not created: %v", err)
-	}
-}
-
-func TestReadFileList(t *testing.T) {
-	paths, err := readFileList(strings.NewReader("\ufeffgame\\localization.vpk\r\n\r\n file with spaces.txt\n"))
-	want := []string{`game\localization.vpk`, " file with spaces.txt"}
-	if err != nil || !reflect.DeepEqual(paths, want) {
-		t.Fatalf("readFileList = %q, %v; want %q", paths, err, want)
-	}
-	if _, err := readFileList(strings.NewReader("\ufeff\r\n  \n")); err == nil {
-		t.Fatal("expected an empty selection to fail")
+	for _, invalid := range []string{"1", "1:0", "1:4294967296", "1:2:", "1:2=", "1:2:3:4"} {
+		if _, err := parseJob(invalid); err == nil {
+			t.Errorf("parseJob(%q) accepted invalid job", invalid)
+		}
 	}
 }
