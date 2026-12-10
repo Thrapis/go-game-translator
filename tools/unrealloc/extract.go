@@ -1,0 +1,167 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"github.com/Thrapis/go-game-translator/internal/iohash"
+	"github.com/Thrapis/go-game-translator/internal/kraken"
+)
+
+var errUnsupportedCompression = errors.New("unsupported IoStore compression")
+
+func (toc tocIndex) chunkRange(index uint32) (uint64, uint64, error) {
+	if uint64(index) >= uint64(len(toc.ranges)/10) {
+		return 0, 0, fmt.Errorf("invalid chunk index %d", index)
+	}
+	offset := bigEndian40(toc.ranges[uint64(index)*10:])
+	size := toc.assetSize(index)
+	if size > 0 && (offset+size-1)/toc.blockSize >= uint64(len(toc.blocks)/12) {
+		return 0, 0, fmt.Errorf("chunk %d: invalid block range", index)
+	}
+	return offset, size, nil
+}
+
+func (toc tocIndex) readChunk(container io.ReaderAt, index uint32) ([]byte, error) {
+	offset, size, err := toc.chunkRange(index)
+	if err != nil {
+		return nil, err
+	}
+	if size > uint64(^uint(0)>>1) {
+		return nil, fmt.Errorf("chunk %d is too large", index)
+	}
+	var data []byte
+	for remaining := size; remaining > 0; {
+		blockIndex, withinBlock := offset/toc.blockSize, offset%toc.blockSize
+		block := toc.block(blockIndex)
+		length := min(remaining, toc.blockSize-withinBlock)
+		if withinBlock+length > uint64(block.rawSize) {
+			return nil, fmt.Errorf("chunk %d exceeds block %d", index, blockIndex)
+		}
+		part, err := readBlockRange(container, block, withinBlock, length)
+		if err != nil {
+			return nil, fmt.Errorf("read block %d: %w", blockIndex, err)
+		}
+		data = append(data, part...)
+		offset += length
+		remaining -= length
+	}
+	if len(toc.metadata) != 0 {
+		hash := iohash.Sum(data)
+		expected := toc.metadata[uint64(index)*24:][:20]
+		if string(hash[:]) != string(expected) {
+			return nil, fmt.Errorf("chunk %d: IoHash mismatch (got %x, expected %x)", index, hash, expected)
+		}
+	}
+	return data, nil
+}
+
+func readBlockRange(container io.ReaderAt, block compressedBlock, offset, length uint64) ([]byte, error) {
+	switch block.method {
+	case "none":
+		if offset+length > uint64(block.size) {
+			return nil, io.ErrUnexpectedEOF
+		}
+		part := make([]byte, length)
+		_, err := container.ReadAt(part, int64(block.offset+offset))
+		return part, err
+	case "Oodle":
+		src := make([]byte, block.size)
+		if _, err := container.ReadAt(src, int64(block.offset)); err != nil {
+			return nil, err
+		}
+		decoded, err := kraken.DecodeBlock(src, int(block.rawSize))
+		if err != nil {
+			return nil, fmt.Errorf("%w: Oodle: %w", errUnsupportedCompression, err)
+		}
+		return decoded[offset : offset+length], nil
+	default:
+		return nil, fmt.Errorf("%w: %s", errUnsupportedCompression, block.method)
+	}
+}
+
+func extractFile(tocPath, containerPath, name string, output io.Writer) error {
+	toc, err := openTOC(tocPath)
+	if err != nil {
+		return err
+	}
+	var index uint32
+	found := false
+	err = toc.visitFiles(func(candidate string, chunk uint32) error {
+		if candidate != name {
+			return nil
+		}
+		if found {
+			return fmt.Errorf("filename %q is ambiguous", name)
+		}
+		index, found = chunk, true
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if !found {
+		return fmt.Errorf("filename %q not found", name)
+	}
+	container, err := os.Open(containerPath)
+	if err != nil {
+		return err
+	}
+	defer container.Close()
+	data, err := toc.readChunk(container, index)
+	if err != nil {
+		return fmt.Errorf("%s: %w", name, err)
+	}
+	_, err = output.Write(data)
+	return err
+}
+
+func extractMatching(tocPath, containerPath, prefix, out string) error {
+	toc, err := openTOC(tocPath)
+	if err != nil {
+		return err
+	}
+	container, err := os.Open(containerPath)
+	if err != nil {
+		return err
+	}
+	defer container.Close()
+	files := make(map[string][]byte)
+	err = toc.visitFiles(func(name string, chunk uint32) error {
+		if !strings.HasPrefix(name, prefix) {
+			return nil
+		}
+		if filepath.Base(name) != name || strings.ContainsAny(name, `:\/`) || name == "." || name == ".." {
+			return fmt.Errorf("invalid archive filename %q", name)
+		}
+		if _, exists := files[name]; exists {
+			return fmt.Errorf("filename %q is ambiguous", name)
+		}
+		data, err := toc.readChunk(container, chunk)
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		files[name] = data
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if len(files) == 0 {
+		return fmt.Errorf("no files matched prefix %q", prefix)
+	}
+	if err := os.Mkdir(out, 0755); err != nil {
+		return err
+	}
+	for name, data := range files {
+		if err := os.WriteFile(filepath.Join(out, name), data, 0644); err != nil {
+			return err
+		}
+	}
+	fmt.Printf("Extracted %d files into %s\n", len(files), out)
+	return nil
+}
