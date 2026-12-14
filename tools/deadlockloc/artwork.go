@@ -29,7 +29,7 @@ type artworkEntry struct {
 	vpkEntry
 }
 
-func extractArtwork(ctx context.Context, out, index string, open func(string) (io.ReaderAt, error)) error {
+func extractArtwork(ctx context.Context, out, index, lang string, open func(string) (io.ReaderAt, error)) error {
 	prefix, ok := strings.CutSuffix(index, "_dir.vpk")
 	if !ok {
 		return errors.New("artwork requires a *_dir.vpk index")
@@ -63,6 +63,10 @@ func extractArtwork(ctx context.Context, out, index string, open func(string) (i
 	}
 	textures := make(map[string]string, len(texturePaths))
 	for editable, compiled := range texturePaths {
+		localized := strings.Replace(compiled, "_english_", "_"+gameLang[lang]+"_", 1)
+		if _, ok := entries[imagePrefix+localized]; ok {
+			compiled = localized
+		}
 		textures[imagePrefix+compiled] = editable
 	}
 	var chosen []artworkEntry
@@ -90,20 +94,20 @@ func extractArtwork(ctx context.Context, out, index string, open func(string) (i
 		if group[0].archive == 0x7fff {
 			embeddedSize := int64(binary.LittleEndian.Uint32(header[12:16]))
 			embedded := io.NewSectionReader(reader, int64(embeddedStart), embeddedSize)
-			err = writeArtwork(ctx, out, embedded, group[:end], textures)
+			err = writeArtwork(ctx, out, lang, embedded, group[:end], textures)
 		} else {
-			err = extractArtworkArchive(ctx, out, fmt.Sprintf("%s_%03d.vpk", prefix, group[0].archive), group[:end], textures, open)
+			err = extractArtworkArchive(ctx, out, lang, fmt.Sprintf("%s_%03d.vpk", prefix, group[0].archive), group[:end], textures, open)
 		}
 		if err != nil {
 			return err
 		}
 		group = group[end:]
 	}
-	fmt.Printf("extracted %d compiled images to %s\n", len(chosen), filepath.Join(out, "images", "_compiled", "en"))
+	fmt.Printf("extracted %d compiled images to %s\n", len(chosen), filepath.Join(out, "images", "_compiled", lang))
 	return nil
 }
 
-func extractArtworkArchive(ctx context.Context, out, name string, entries []artworkEntry, textures map[string]string,
+func extractArtworkArchive(ctx context.Context, out, lang, name string, entries []artworkEntry, textures map[string]string,
 	open func(string) (io.ReaderAt, error),
 ) error {
 	reader, err := open(name)
@@ -113,10 +117,10 @@ func extractArtworkArchive(ctx context.Context, out, name string, entries []artw
 	if closer, ok := reader.(io.Closer); ok {
 		defer closer.Close()
 	}
-	return writeArtwork(ctx, out, reader, entries, textures)
+	return writeArtwork(ctx, out, lang, reader, entries, textures)
 }
 
-func writeArtwork(ctx context.Context, out string, reader io.ReaderAt, entries []artworkEntry, textures map[string]string) error {
+func writeArtwork(ctx context.Context, out, lang string, reader io.ReaderAt, entries []artworkEntry, textures map[string]string) error {
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -135,7 +139,7 @@ func writeArtwork(ctx context.Context, out string, reader io.ReaderAt, entries [
 		if crc32.ChecksumIEEE(data) != entry.crc {
 			return fmt.Errorf("VPK artwork CRC mismatch: %s", entry.name)
 		}
-		target := filepath.Join(out, "images", "_compiled", "en", relative)
+		target := filepath.Join(out, "images", "_compiled", lang, relative)
 		if err := writeArtworkFile(target, data); err != nil {
 			return err
 		}
@@ -153,7 +157,7 @@ func writeArtwork(ctx context.Context, out string, reader io.ReaderAt, entries [
 				fmt.Fprintf(os.Stderr, "warn: kept %s as a compiled image; no editable copy could be decoded\n", entry.name)
 				continue
 			}
-			if err := writeArtworkFile(filepath.Join(out, "images", "en", filepath.FromSlash(editable)), decoded); err != nil {
+			if err := writeArtworkFile(filepath.Join(out, "images", lang, filepath.FromSlash(editable)), decoded); err != nil {
 				return err
 			}
 		}

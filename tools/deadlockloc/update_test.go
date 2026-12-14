@@ -37,8 +37,8 @@ func TestCarryDeadlockTranslations(t *testing.T) {
 func TestUpdateWritesNewEnBeOut(t *testing.T) {
 	root, previous := t.TempDir(), t.TempDir()
 	const original = "main_english.txt"
-	projectLanguage := filepath.Join(root, "en")
-	if err := os.Mkdir(projectLanguage, 0700); err != nil {
+	projectLanguage := filepath.Join(root, "text", "en")
+	if err := os.MkdirAll(projectLanguage, 0700); err != nil {
 		t.Fatal(err)
 	}
 	raw := []byte(`"lang" { "Tokens" { "keep" "Same" "change" "Changed" "add" "New" } }`)

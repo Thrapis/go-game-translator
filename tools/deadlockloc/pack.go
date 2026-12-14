@@ -87,6 +87,7 @@ func packFiles(project, xlfDir, images string) (map[string][]byte, int, int, int
 		return nil, 0, 0, 0, fmt.Errorf("no XLIFF files in %s", xlfDir)
 	}
 	sort.Strings(xlfs)
+	textRoot := localizationRoot(project)
 	stringCount, skippedCount := 0, 0
 	for _, path := range xlfs {
 		f, problems, err := readXLIFF(path)
@@ -101,7 +102,7 @@ func packFiles(project, xlfDir, images string) (map[string][]byte, int, int, int
 		if len(targets) == 0 {
 			continue
 		}
-		src := filepath.Join(project, "en", filepath.FromSlash(f.Original))
+		src := filepath.Join(textRoot, "en", filepath.FromSlash(f.Original))
 		raw, err := os.ReadFile(src)
 		if err != nil {
 			return nil, 0, 0, 0, err

@@ -37,11 +37,12 @@ func TestExtractArtworkFromVPK(t *testing.T) {
 
 	for _, test := range []struct {
 		name string
+		lang string
 		vpk  []byte
 		path string
 		want string
 	}{
-		{"embedded", pack, hero, "hero"}, {"numbered", index, shop, "logo"},
+		{"embedded", "uk", pack, hero, "hero"}, {"numbered", "pl", index, shop, "logo"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			out := t.TempDir()
@@ -56,10 +57,10 @@ func TestExtractArtworkFromVPK(t *testing.T) {
 					return nil, nil
 				}
 			}
-			if err := extractArtwork(context.Background(), out, "pak01_dir.vpk", open); err != nil {
+			if err := extractArtwork(context.Background(), out, "pak01_dir.vpk", test.lang, open); err != nil {
 				t.Fatal(err)
 			}
-			base := filepath.Join(out, "images", "_compiled", "en")
+			base := filepath.Join(out, "images", "_compiled", test.lang)
 			got, err := os.ReadFile(filepath.Join(base, filepath.FromSlash(test.path)))
 			if err != nil || string(got) != test.want {
 				t.Fatalf("asset = %q, %v; want %q", got, err, test.want)
@@ -68,5 +69,52 @@ func TestExtractArtworkFromVPK(t *testing.T) {
 				t.Fatalf("unrelated image was selected: %v", err)
 			}
 		})
+	}
+}
+
+func TestExtractInstalledArtwork(t *testing.T) {
+	root := t.TempDir()
+	input, out := filepath.Join(root, "localization"), filepath.Join(root, "snapshot")
+	const asset = "panorama/images/heroes/hero_names/hero_localized.vsvg_c"
+	template := make([]byte, 34)
+	binary.LittleEndian.PutUint32(template[:4], uint32(len(template)))
+	binary.LittleEndian.PutUint32(template[8:], 8)
+	binary.LittleEndian.PutUint32(template[12:], 1)
+	copy(template[16:], "DATA")
+	binary.LittleEndian.PutUint32(template[20:], 8)
+	binary.LittleEndian.PutUint32(template[24:], 6)
+	for _, lang := range []string{"en", "ru", "uk", "pl"} {
+		writeFile(t, filepath.Join(input, "main_"+gameLang[lang]+".txt"), lang)
+		if lang == "uk" {
+			continue // An uninstalled language must not create an empty artwork tree.
+		}
+		vector, err := buildVSVG(template, []byte(`<svg id="`+lang+`"/>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pack, err := writeVPK(map[string][]byte{asset: vector})
+		if err != nil {
+			t.Fatal(err)
+		}
+		folder := "citadel"
+		if lang != "en" {
+			folder += "_" + gameLang[lang]
+		}
+		writeFile(t, filepath.Join(root, folder, "pak01_dir.vpk"), string(pack))
+	}
+	index := filepath.Join(root, "citadel", "pak01_dir.vpk")
+	if err := runExtract([]string{"-in", input, "-vpk", index, "-out", out}); err != nil {
+		t.Fatal(err)
+	}
+	for _, lang := range []string{"en", "ru", "pl"} {
+		data, err := os.ReadFile(filepath.Join(out, "images", lang, "hero_names", "hero.svg"))
+		if err != nil || string(data) != `<svg id="`+lang+`"/>` {
+			t.Fatalf("%s SVG = %q, %v", lang, data, err)
+		}
+	}
+	for _, folder := range []string{filepath.Join("images", "uk"), filepath.Join("images", "_compiled", "uk")} {
+		if _, err := os.Stat(filepath.Join(out, folder)); !os.IsNotExist(err) {
+			t.Fatalf("unexpected output for missing Ukrainian VPK: %s (%v)", folder, err)
+		}
 	}
 }

@@ -132,6 +132,15 @@ type stats struct {
 	warnings                      []string
 }
 
+// localizationRoot supports grouped text and older projects with top-level languages.
+func localizationRoot(project string) string {
+	grouped := filepath.Join(project, "text")
+	if _, err := os.Stat(grouped); errors.Is(err, fs.ErrNotExist) {
+		return project
+	}
+	return grouped
+}
+
 // buildFiles pairs every <source>/**/<group>_<lang>.txt with the target
 // language's file of the same group, sorted by group name.
 func buildFiles(root, source, target string) ([]outFile, stats, error) {
@@ -144,8 +153,9 @@ func buildFiles(root, source, target string) ([]outFile, stats, error) {
 	if !ok {
 		return nil, st, fmt.Errorf("unknown language %q", target)
 	}
-	srcRoot := filepath.Join(root, source)
-	tgtRoot := filepath.Join(root, target)
+	textRoot := localizationRoot(root)
+	srcRoot := filepath.Join(textRoot, source)
+	tgtRoot := filepath.Join(textRoot, target)
 	_, err := os.Stat(tgtRoot)
 	reference := err == nil
 	suffix := "_" + srcLang + ".txt"

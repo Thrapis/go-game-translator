@@ -88,6 +88,16 @@ func TestExportLocalization(t *testing.T) {
 	}
 }
 
+func TestExtractRememberRequiresSteamQR(t *testing.T) {
+	for _, mode := range [][]string{nil, {"-qr", "-tracking"}, {"-qr", "-in", "localization"}} {
+		args := append([]string{"-remember", "-out", filepath.Join(t.TempDir(), "snapshot")}, mode...)
+		err := runExtract(args)
+		if err == nil || err.Error() != "extract -remember requires Steam QR sign-in (-qr)" {
+			t.Fatalf("runExtract(%v) = %v", mode, err)
+		}
+	}
+}
+
 func TestExtractLocalReferences(t *testing.T) {
 	root := t.TempDir()
 	input, out := filepath.Join(root, "localization"), filepath.Join(root, "snapshot")

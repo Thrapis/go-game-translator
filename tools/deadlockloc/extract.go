@@ -20,9 +20,10 @@ import (
 )
 
 const (
-	deadlockAppID      = 1422450
-	deadlockDepotID    = 1422456
-	localizationPrefix = "game/citadel/resource/localization/"
+	deadlockAppID          = 1422450
+	deadlockDepotID        = 1422456
+	deadlockArtworkDepotID = 1422451
+	localizationPrefix     = "game/citadel/resource/localization/"
 )
 
 type localizationFile struct {
@@ -36,11 +37,15 @@ func runExtract(args []string) error {
 	languages := flags.String("languages", "", "comma-separated project language codes (default: en,ru,uk,pl; tracking: en)")
 	manifest := flags.Uint64("manifest", 0, "Steam manifest ID (default: current public manifest)")
 	qr := flags.Bool("qr", false, "sign in to Steam using a QR code")
+	remember := flags.Bool("remember", false, "reuse or save a Steam Guard login in Windows Credential Manager (requires -qr)")
 	tracking := flags.Bool("tracking", false, "fetch the latest English snapshot from SteamTracking on GitHub")
 	input := flags.String("in", "", "local copy of Deadlock's resource/localization directory")
 	vpk := flags.String("vpk", "", "local pak01_dir.vpk index and adjacent numbered archives (with -in)")
 	if err := flags.Parse(args); err != nil {
 		return err
+	}
+	if *remember && (!*qr || *tracking || *input != "") {
+		return errors.New("extract -remember requires Steam QR sign-in (-qr)")
 	}
 	if *out == "" || flags.NArg() != 0 || (*tracking && (*manifest != 0 || *qr)) ||
 		(*input != "" && (*tracking || *manifest != 0 || *qr)) || (*vpk != "" && *input == "") {
@@ -74,9 +79,28 @@ func runExtract(args []string) error {
 	if *input != "" {
 		if *vpk != "" {
 			artwork = func() error {
-				return extractArtwork(ctx, *out, *vpk, func(name string) (io.ReaderAt, error) {
+				open := func(name string) (io.ReaderAt, error) {
 					return os.Open(name)
-				})
+				}
+				if err := extractArtwork(ctx, *out, *vpk, "en", open); err != nil {
+					return err
+				}
+				for _, lang := range requested {
+					if !hasLocalizedArtwork(lang) {
+						continue
+					}
+					index := filepath.Join(filepath.Dir(filepath.Dir(*vpk)), "citadel_"+gameLang[lang], filepath.Base(*vpk))
+					if _, err := os.Stat(index); errors.Is(err, fs.ErrNotExist) {
+						fmt.Fprintf(os.Stderr, "warn: %s artwork archive not installed: %s\n", lang, index)
+						continue
+					} else if err != nil {
+						return err
+					}
+					if err := extractArtwork(ctx, *out, index, lang, open); err != nil {
+						return fmt.Errorf("extract %s artwork: %w", lang, err)
+					}
+				}
+				return nil
 			}
 		}
 		count, err := extractLocal(ctx, *input, *out, requested, artwork)
@@ -98,15 +122,22 @@ func runExtract(args []string) error {
 		}
 		available, source, download = snapshot.files, "SteamTracking commit "+snapshot.commit, snapshot.download
 	} else {
-		var depot *steamdepot.Depot
-		var err error
-		if *qr {
-			depot, err = steamdepot.OpenQR(ctx, client, deadlockAppID, deadlockDepotID, *manifest, func(challenge string) error {
-				return terminalqr.Show(os.Stderr, challenge)
-			})
-		} else {
-			depot, err = steamdepot.OpenAnonymous(ctx, client, deadlockAppID, deadlockDepotID, *manifest)
+		openDepot := func(depotID uint32, manifestID uint64) (*steamdepot.Depot, error) {
+			return steamdepot.OpenAnonymous(ctx, client, deadlockAppID, depotID, manifestID)
 		}
+		if *qr {
+			login, err := steamdepot.NewQRLogin(client, func(challenge string) error {
+				return terminalqr.Show(os.Stderr, challenge)
+			}, *remember)
+			if err != nil {
+				return err
+			}
+			defer login.Close()
+			openDepot = func(depotID uint32, manifestID uint64) (*steamdepot.Depot, error) {
+				return login.Open(ctx, deadlockAppID, depotID, manifestID)
+			}
+		}
+		depot, err := openDepot(deadlockDepotID, *manifest)
 		if err != nil {
 			if !*qr {
 				return fmt.Errorf("open Deadlock's Steam depot: %w (use -qr with an account that has Deadlock access)", err)
@@ -115,9 +146,31 @@ func runExtract(args []string) error {
 		}
 		available, source, download = depot.Files(), fmt.Sprintf("Steam manifest %d", depot.ManifestID()), depot.Download
 		artwork = func() error {
-			return extractArtwork(ctx, *out, deadlockVPK, func(name string) (io.ReaderAt, error) {
+			if err := extractArtwork(ctx, *out, deadlockVPK, "en", func(name string) (io.ReaderAt, error) {
 				return depot.OpenFile(ctx, name)
-			})
+			}); err != nil {
+				return err
+			}
+			var localized *steamdepot.Depot
+			for _, lang := range requested {
+				if !hasLocalizedArtwork(lang) {
+					continue
+				}
+				if localized == nil {
+					var err error
+					localized, err = openDepot(deadlockArtworkDepotID, 0)
+					if err != nil {
+						return fmt.Errorf("open Deadlock's localized artwork depot: %w", err)
+					}
+				}
+				index := "game/citadel_" + gameLang[lang] + "/pak01_dir.vpk"
+				if err := extractArtwork(ctx, *out, index, lang, func(name string) (io.ReaderAt, error) {
+					return localized.OpenFile(ctx, name)
+				}); err != nil {
+					return fmt.Errorf("extract %s artwork: %w", lang, err)
+				}
+			}
+			return nil
 		}
 	}
 	files, err := selectLocalization(available, requested)
@@ -132,6 +185,10 @@ func runExtract(args []string) error {
 	}
 	fmt.Printf("extracted %d localization files from %s -> %s\n", len(files), source, *out)
 	return nil
+}
+
+func hasLocalizedArtwork(lang string) bool {
+	return lang == "ru" || lang == "uk" || lang == "pl"
 }
 
 func extractLocal(ctx context.Context, input, out string, languages []string, artwork func() error) (int, error) {
