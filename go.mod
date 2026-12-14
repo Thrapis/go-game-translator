@@ -4,6 +4,7 @@ go 1.25
 
 require (
 	github.com/bas24/googletranslatefree v0.0.0-20231117033553-f5859fe54d30
+	github.com/hajimehoshi/go-mp3 v0.3.4
 	gopkg.in/yaml.v3 v3.0.1
 )
 

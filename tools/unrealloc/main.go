@@ -231,6 +231,13 @@ func (toc tocIndex) inspect(w io.Writer, prefix string) error {
 }
 
 func main() {
+	if len(os.Args) == 7 && (os.Args[1] == "patch-bulk" || os.Args[1] == "patch-inline") && os.Args[4] != "" {
+		if err := buildAssetPatch(os.Args[2], os.Args[3], os.Args[5], os.Args[6], mountPak(), os.Args[4], os.Args[1] == "patch-bulk"); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) == 5 && os.Args[1] == "extract-pak-file" {
 		if err := extractPak(os.Args[2], os.Args[4], os.Args[3]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -268,8 +275,8 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) == 6 && os.Args[1] == "extract-prefix" && os.Args[4] != "" {
-		if err := extractMatching(os.Args[2], os.Args[3], os.Args[4], os.Args[5]); err != nil {
+	if len(os.Args) == 6 && (os.Args[1] == "extract-prefix" || os.Args[1] == "extract-dir") && os.Args[4] != "" {
+		if err := extractMatching(os.Args[2], os.Args[3], os.Args[4], os.Args[5], os.Args[1] == "extract-dir"); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -288,8 +295,11 @@ func main() {
 		fmt.Fprintln(os.Stderr, "usage: unrealloc inspect [-prefix <filename-prefix>] <archive.utoc>")
 		fmt.Fprintln(os.Stderr, "       unrealloc extract <archive.utoc> <archive.ucas> <filename>")
 		fmt.Fprintln(os.Stderr, "       unrealloc extract-prefix <archive.utoc> <archive.ucas> <prefix> <new-directory>")
+		fmt.Fprintln(os.Stderr, "       unrealloc extract-dir <archive.utoc> <archive.ucas> <archive-dir-suffix> <new-directory>")
 		fmt.Fprintln(os.Stderr, "       unrealloc replace <archive.utoc> <archive.ucas> <edited-assets> <new-directory>")
 		fmt.Fprintln(os.Stderr, "       unrealloc patch <archive.utoc> <archive.ucas> <edited-assets> <output-stem_P>")
+		fmt.Fprintln(os.Stderr, "       unrealloc patch-bulk <archive.utoc> <archive.ucas> <archive-dir-suffix> <edited-pairs> <output-stem_P>")
+		fmt.Fprintln(os.Stderr, "       unrealloc patch-inline <archive.utoc> <archive.ucas> <archive-dir-suffix> <edited-assets> <output-stem_P>")
 		fmt.Fprintln(os.Stderr, "       unrealloc extract-fonts <archive.pak> <new-directory>")
 		flags.PrintDefaults()
 	}

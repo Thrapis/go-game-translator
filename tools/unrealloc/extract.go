@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 
@@ -120,7 +121,7 @@ func extractFile(tocPath, containerPath, name string, output io.Writer) error {
 	return err
 }
 
-func extractMatching(tocPath, containerPath, prefix, out string) error {
+func extractMatching(tocPath, containerPath, match, out string, directory bool) error {
 	toc, err := openTOC(tocPath)
 	if err != nil {
 		return err
@@ -131,8 +132,14 @@ func extractMatching(tocPath, containerPath, prefix, out string) error {
 	}
 	defer container.Close()
 	files := make(map[string][]byte)
-	err = toc.visitFiles(func(name string, chunk uint32) error {
-		if !strings.HasPrefix(name, prefix) {
+	err = toc.visitPaths(func(fullPath string, chunk uint32) error {
+		name := path.Base(fullPath)
+		if directory {
+			dir := path.Dir(fullPath)
+			if dir != match && !strings.HasSuffix(dir, "/"+match) {
+				return nil
+			}
+		} else if !strings.HasPrefix(name, match) {
 			return nil
 		}
 		if filepath.Base(name) != name || strings.ContainsAny(name, `:\/`) || name == "." || name == ".." {
@@ -152,7 +159,7 @@ func extractMatching(tocPath, containerPath, prefix, out string) error {
 		return err
 	}
 	if len(files) == 0 {
-		return fmt.Errorf("no files matched prefix %q", prefix)
+		return fmt.Errorf("no files matched %q", match)
 	}
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err

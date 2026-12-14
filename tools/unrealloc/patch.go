@@ -23,6 +23,10 @@ type patchChunk struct {
 }
 
 func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
+	return buildAssetPatch(tocPath, casPath, edits, stem, pak, "", false)
+}
+
+func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory string, pairedBulk bool) error {
 	if !strings.HasSuffix(stem, "_P") {
 		return fmt.Errorf("Unreal patch stem must end in _P")
 	}
@@ -45,6 +49,10 @@ func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
 	headerSize := int(le.Uint32(data[20:]))
 	ids := data[headerSize:][:len(toc.ranges)/10*12]
 	err = toc.visitPaths(func(fullPath string, chunk uint32) error {
+		dir := path.Dir(fullPath)
+		if directory != "" && dir != directory && !strings.HasSuffix(dir, "/"+directory) {
+			return nil
+		}
 		name := path.Base(fullPath)
 		if _, exists := paths[name]; exists {
 			paths[name] = patchChunk{}
@@ -59,14 +67,24 @@ func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
 	chunks := make([]patchChunk, 0, len(entries)+1)
 	for _, entry := range entries {
 		chunk := paths[entry.Name()]
-		if chunk.path == "" || chunk.id[11] != 1 || !entry.Type().IsRegular() {
-			return fmt.Errorf("replacement %q is unmatched, ambiguous, or not an export bundle", entry.Name())
+		isBulk := pairedBulk && chunk.id[11] == 2 && path.Ext(chunk.path) == ".ubulk"
+		if chunk.path == "" || (chunk.id[11] != 1 && !isBulk) || !entry.Type().IsRegular() {
+			return fmt.Errorf("replacement %q is unmatched, ambiguous, or has an unsupported chunk type", entry.Name())
 		}
 		chunk.data, err = os.ReadFile(filepath.Join(edits, entry.Name()))
 		if err != nil {
 			return err
 		}
 		chunks = append(chunks, chunk)
+	}
+	packages := chunks
+	if pairedBulk {
+		if err := validateVoicePairs(chunks); err != nil {
+			return err
+		}
+		packages = slices.DeleteFunc(slices.Clone(chunks), func(chunk patchChunk) bool {
+			return chunk.id[11] != 1
+		})
 	}
 	var sourceHeader uint32 = ^uint32(0)
 	for i := 0; i < len(ids); i += 12 {
@@ -88,16 +106,16 @@ func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
 		return err
 	}
 	containerID := sha256.Sum256([]byte(strings.ToLower(filepath.Base(stem))))
-	patchHeader, err := subsetPackageStore(header, containerID[:8], chunks)
+	patchHeader, err := subsetPackageStore(header, containerID[:8], packages)
 	if err != nil {
 		return err
 	}
-	directory := patchDirectory(chunks)
+	directoryIndex := patchDirectory(chunks)
 	var headerID [12]byte
 	copy(headerID[:], containerID[:8])
 	headerID[11] = 6
 	chunks = append(chunks, patchChunk{id: headerID, data: patchHeader})
-	patchTOC, patchCAS, err := encodePatch(chunks, directory, containerID[:8], toc.blockSize)
+	patchTOC, patchCAS, err := encodePatch(chunks, directoryIndex, containerID[:8], toc.blockSize)
 	if err != nil {
 		return err
 	}
@@ -116,6 +134,30 @@ func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
 		}
 		if closeErr != nil {
 			return closeErr
+		}
+	}
+	return nil
+}
+
+func validateVoicePairs(chunks []patchChunk) error {
+	byPath := make(map[string]patchChunk, len(chunks))
+	for _, chunk := range chunks {
+		byPath[chunk.path] = chunk
+	}
+	for _, chunk := range chunks {
+		var extension, peerExtension string
+		var peerType byte
+		switch chunk.id[11] {
+		case 1:
+			extension, peerExtension, peerType = ".uasset", ".ubulk", 2
+		case 2:
+			extension, peerExtension, peerType = ".ubulk", ".uasset", 1
+		default:
+			return fmt.Errorf("unsupported paired chunk type for %s", chunk.path)
+		}
+		peer := byPath[strings.TrimSuffix(chunk.path, extension)+peerExtension]
+		if !strings.HasSuffix(chunk.path, extension) || peer.id[11] != peerType || !bytes.Equal(peer.id[:8], chunk.id[:8]) {
+			return fmt.Errorf("%s: missing matching %s replacement", chunk.path, peerExtension)
 		}
 	}
 	return nil

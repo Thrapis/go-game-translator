@@ -1,0 +1,237 @@
+// Command goddessvoice generates or auditions Belarusian voice lines.
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net/http"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/Thrapis/go-game-translator/internal/xliff"
+)
+
+const defaultModel = "elevenlabs/eleven-v4-turbo"
+const speechURL = "https://api.nano-gpt.com/api/v1/audio/speech"
+const trailingCue = "[slowly trailing off, drawing out the last syllable]"
+
+var safeName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+var trailingEllipsis = regexp.MustCompile(`(?:…|\.{3})[»”"')\]]*$`)
+
+func main() {
+	xlf := flag.String("xliff", "", "English–Belarusian XLIFF file")
+	wavs := flag.String("originals", "", "directory of original WAV files")
+	out := flag.String("out", "", "directory for generated MP3s and records")
+	keys := flag.String("keys", "", "comma-separated localization keys (default: all matching keys)")
+	voices := flag.String("voices", "Charlotte", "comma-separated NanoGPT voice names or IDs")
+	model := flag.String("model", defaultModel, "NanoGPT speech model")
+	cues := flag.String("cues", "", "JSON map of keys to cue strings or {before, cue} objects")
+	keyFile := flag.String("key-file", "nanogpt-key-do-not-read.txt", "API key file (read only for generation)")
+	live := flag.Bool("generate", false, "send paid requests; default is dry run")
+	flag.Parse()
+	if *xlf == "" || *wavs == "" || *out == "" || *model == "" || flag.NArg() != 0 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	if err := run(*xlf, *wavs, *out, *keys, *voices, *model, *cues, *keyFile, *live); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool) error {
+	f, err := os.Open(xlf)
+	if err != nil {
+		return err
+	}
+	doc, problems, err := xliff.Read(f)
+	f.Close()
+	if err != nil {
+		return err
+	}
+	if doc.SourceLang != "en" || doc.TargetLang != "be" || len(problems) != 0 {
+		return fmt.Errorf("expected valid en–be XLIFF (%d inline-code problems)", len(problems))
+	}
+	entries, err := os.ReadDir(wavs)
+	if err != nil {
+		return err
+	}
+	originals := make(map[string]string)
+	for _, entry := range entries {
+		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".wav") {
+			stem := strings.TrimSuffix(entry.Name(), ".wav")
+			key := strings.TrimSuffix(stem, "_VOICE")
+			if prior, exists := originals[key]; exists && prior != stem {
+				return fmt.Errorf("ambiguous original WAV for %s", key)
+			}
+			originals[key] = stem
+		}
+	}
+	selected := splitList(keys)
+	voiceList := splitList(voices)
+	if len(voiceList) == 0 {
+		return fmt.Errorf("specify at least one voice")
+	}
+	for _, voice := range voiceList {
+		if !safeName.MatchString(voice) {
+			return fmt.Errorf("invalid voice name or ID %q", voice)
+		}
+	}
+	var cues map[string]json.RawMessage
+	if cueFile != "" {
+		data, err := os.ReadFile(cueFile)
+		if err != nil {
+			return err
+		}
+		if err := json.Unmarshal(data, &cues); err != nil {
+			return fmt.Errorf("parse cues: %w", err)
+		}
+	}
+	var jobs []generation
+	found := make(map[string]bool)
+	skipped := 0
+	for _, unit := range doc.Units {
+		key := path.Base(unit.ID)
+		stem := originals[key]
+		if stem == "" || len(selected) != 0 && !slices.Contains(selected, key) {
+			continue
+		}
+		if found[key] || !safeName.MatchString(stem) {
+			return fmt.Errorf("duplicate or invalid voiced key %q", key)
+		}
+		found[key] = true
+		text := xliff.Plain(unit.Target)
+		if strings.TrimSpace(text) == "" || slices.ContainsFunc(unit.Target, func(p xliff.Piece) bool { return p.Code }) {
+			skipped++
+			continue
+		}
+		input := strings.TrimSpace(text)
+		elevenV4 := model == defaultModel || model == "elevenlabs/eleven-v4"
+		if len(cues[key]) != 0 || elevenV4 {
+			input, err = speechInput(text, cues[key])
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+		}
+		input = addBelarusianStress(input)
+		if elevenV4 {
+			input = addBelarusianPronunciation(input)
+		}
+		for _, voice := range voiceList {
+			jobs = append(jobs, generation{Unit: unit.ID, Original: stem, Text: text,
+				Request: speechRequest{Model: model, Voice: voice, Input: input, Format: "mp3"}})
+		}
+	}
+	for _, key := range selected {
+		if !found[key] {
+			return fmt.Errorf("no XLIFF unit with matching WAV for %q", key)
+		}
+	}
+	var pending []generation
+	characters := 0
+	for _, job := range jobs {
+		record, audio := job.files(out)
+		if !reusable(job, record, audio) {
+			pending = append(pending, job)
+			characters += utf8.RuneCountInString(job.Request.Input)
+			if !live && len(selected) != 0 {
+				fmt.Printf("%s / %s: %q\n", job.Original, job.Request.Voice, job.Request.Input)
+			}
+		}
+	}
+	fmt.Printf("%d to generate (%d input characters), %d reusable, %d skipped (empty translation or inline codes)\n",
+		len(pending), characters, len(jobs)-len(pending), skipped)
+	if !live || len(pending) == 0 {
+		return nil
+	}
+	if err := os.MkdirAll(out, 0755); err != nil {
+		return err
+	}
+	lock := filepath.Join(out, ".goddessvoice.lock")
+	if err := os.Mkdir(lock, 0700); err != nil {
+		return fmt.Errorf("lock output directory: %w", err)
+	}
+	defer os.Remove(lock)
+	data, err := os.ReadFile(keyFile)
+	if err != nil {
+		return fmt.Errorf("open NanoGPT key file: %w", err)
+	}
+	key := strings.TrimSpace(strings.TrimPrefix(string(data), "\ufeff"))
+	if key == "" || strings.ContainsAny(key, " \t\r\n") {
+		return errors.New("NanoGPT key file must contain one nonempty key")
+	}
+	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}}
+	for _, job := range pending {
+		record, audio := job.files(out)
+		if reusable(job, record, audio) {
+			continue
+		}
+		if err := os.MkdirAll(filepath.Dir(audio), 0755); err != nil {
+			return err
+		}
+		if err := generate(client, speechURL, key, job, record, audio); err != nil {
+			return fmt.Errorf("%s / %s: %w", job.Original, job.Request.Voice, err)
+		}
+		fmt.Println(audio)
+	}
+	return nil
+}
+
+func speechInput(text string, raw json.RawMessage) (string, error) {
+	text = strings.TrimSpace(text)
+	if len(raw) == 0 {
+		match := trailingEllipsis.FindStringIndex(text)
+		if match == nil {
+			return text, nil
+		}
+		before := text[:match[0]]
+		phrase := before
+		if i := strings.LastIndexAny(before, ".!?…;\n"); i >= 0 {
+			_, width := utf8.DecodeRuneInString(before[i:])
+			phrase = before[i+width:]
+		}
+		spoken := strings.TrimLeft(phrase, " \t\r«“\"'(")
+		if spoken == "" {
+			return text, nil
+		}
+		at := len(before) - len(spoken)
+		return text[:at] + trailingCue + " " + text[at:], nil
+	}
+	var prefix string
+	if json.Unmarshal(raw, &prefix) == nil {
+		return strings.TrimSpace(strings.TrimSpace(prefix) + " " + text), nil
+	}
+	var inline struct {
+		Before string `json:"before"`
+		Cue    string `json:"cue"`
+	}
+	if err := json.Unmarshal(raw, &inline); err != nil {
+		return "", fmt.Errorf("invalid delivery cue: %w", err)
+	}
+	inline.Cue = strings.TrimSpace(inline.Cue)
+	if inline.Cue == "" || inline.Before == "" || strings.Count(text, inline.Before) != 1 {
+		return "", fmt.Errorf("delivery cue must be nonempty and its anchor must match once")
+	}
+	return strings.Replace(text, inline.Before, inline.Cue+" "+inline.Before, 1), nil
+}
+
+func splitList(value string) []string {
+	var out []string
+	for _, item := range strings.Split(value, ",") {
+		item = strings.TrimSpace(item)
+		if item != "" && !slices.Contains(out, item) {
+			out = append(out, item)
+		}
+	}
+	return out
+}
