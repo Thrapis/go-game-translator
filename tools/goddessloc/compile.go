@@ -158,6 +158,12 @@ func translateTable(data []byte, asset string, targets map[string]xliff.Unit) ([
 		out.Write(data[begin:last])
 		id := asset + "/" + row.key
 		target := row.texts[en]
+		if preserveSystemText(asset, row.key) {
+			// Older XLIFF files may still contain these entries.
+			delete(targets, id)
+			appendFString(&out, target)
+			continue
+		}
 		if unit, exists := targets[id]; exists {
 			if xliff.Plain(unit.Source) != row.texts[en] {
 				return nil, false, fmt.Errorf("source changed for %s", id)

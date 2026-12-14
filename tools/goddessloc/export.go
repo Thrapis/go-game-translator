@@ -129,7 +129,7 @@ func addUnits(doc *xliff.File, table textTable, asset string, prior map[string]x
 		seen[row.key] = true
 		id := asset + "/" + row.key
 		text := row.texts[source]
-		if text == "" {
+		if text == "" || preserveSystemText(asset, row.key) {
 			continue
 		}
 		unit := xliff.Unit{ID: id, Note: row.key, Source: textPieces(text)}
@@ -166,6 +166,18 @@ func addUnits(doc *xliff.File, table textTable, asset string, prior map[string]x
 		doc.Units = append(doc.Units, unit)
 	}
 	return nil
+}
+
+func preserveSystemText(asset, key string) bool {
+	if asset != "DA_LocalizeTextData_System" {
+		return false
+	}
+	switch key {
+	case "SYS_COPYRIGHT", "SYS_WINDOW_TITLE_010", "SYS_WINDOW_TITLE_020",
+		"SYS_VERSION_000", "SYS_VERSION_DEMO_000", "SYS_VERSION_DEMO_010":
+		return true
+	}
+	return false
 }
 
 func textPieces(text string) []xliff.Piece {
