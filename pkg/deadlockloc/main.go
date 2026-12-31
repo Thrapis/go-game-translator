@@ -42,6 +42,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/Thrapis/go-game-translator/internal/filewalk"
 	"github.com/Thrapis/go-game-translator/internal/valvekv"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
 	"github.com/Thrapis/go-game-translator/pkg/progress"
@@ -196,18 +197,15 @@ func buildFilesContext(ctx context.Context, root, source, target string) ([]outF
 	suffix := "_" + srcLang + ".txt"
 
 	var out []outFile
-	phase := progress.Start(ctx, progress.Convert, target, progress.Files, 0)
-	err = filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		base := d.Name()
-		if !strings.HasSuffix(base, suffix) || strings.HasPrefix(base, "closecaption_") {
-			return nil
-		}
+	match := func(rel string) bool {
+		base := filepath.Base(rel)
+		return strings.HasSuffix(base, suffix) && !strings.HasPrefix(base, "closecaption_")
+	}
+	phase, err := filewalk.Process(ctx, srcRoot, progress.Convert, target, match, func(path string, phase *progress.Tracker) error {
+		base := filepath.Base(path)
 		name := strings.TrimSuffix(base, suffix)
-		rel, _ := filepath.Rel(srcRoot, filepath.Dir(p))
-		src, err := load(p)
+		rel := filepath.Dir(path)
+		src, err := load(filepath.Join(srcRoot, path))
 		if err != nil {
 			return err
 		}

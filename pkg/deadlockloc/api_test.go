@@ -65,7 +65,7 @@ func TestInstalledGameToXLIFFAndVPK(t *testing.T) {
 	}
 	want := []progress.Update{
 		{Phase: progress.Extract, Detail: "text", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
-		{Phase: progress.Convert, Detail: "be", Completed: 1, Unit: progress.Files, Done: true},
+		{Phase: progress.Convert, Detail: "be", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
 		{Phase: progress.XLIFF, Detail: "be", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
 		{Phase: progress.Convert, Detail: "text", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
 		{Phase: progress.Package, Detail: "VPK", Completed: 1, Total: 1, Unit: progress.Entries, Done: true},

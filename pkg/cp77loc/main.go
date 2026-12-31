@@ -46,6 +46,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/extract/crowdincsv"
+	"github.com/Thrapis/go-game-translator/internal/filewalk"
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
@@ -131,16 +132,18 @@ func csvRel(rel string) string { return baseRel(rel) + ".csv" }
 
 // walkFiles calls fn with the slash-free relative path of every file under root.
 func walkFiles(root string, fn func(rel string) error) error {
-	return filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		return fn(rel)
-	})
+	return filewalk.Walk(root, fn)
+}
+
+func isJSONResource(rel string) bool { return strings.HasSuffix(rel, jsonExt) }
+
+func isSourceResource(rel string) bool { return isJSONResource(rel) && !isFinal(rel) }
+
+func sourceResources(locale string) func(string) bool {
+	return func(rel string) bool {
+		_, ok := swapSegment(rel, locale, locale)
+		return ok && isSourceResource(rel)
+	}
 }
 
 func writeFile(path string, b []byte) error {
@@ -172,11 +175,7 @@ func ExportContext(ctx ctxpkg.Context, in, out string) error {
 	}
 	var files, rows int
 	var sk skipped
-	phase := progress.Start(ctx, progress.Convert, "CSV", progress.Files, 0)
-	err := walkFiles(in, func(rel string) error {
-		if !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
-			return nil
-		}
+	phase, err := filewalk.Process(ctx, in, progress.Convert, "CSV", isSourceResource, func(rel string, phase *progress.Tracker) error {
 		b, err := os.ReadFile(filepath.Join(in, rel))
 		if err != nil {
 			return err
@@ -190,6 +189,7 @@ func ExportContext(ctx ctxpkg.Context, in, out string) error {
 			fmt.Fprintf(os.Stderr, "warn: %s: duplicate ids %v (import applies one translation to all)\n", rel, dups)
 		}
 		if len(rs) == 0 {
+			phase.Advance()
 			return nil
 		}
 		var buf bytes.Buffer
@@ -290,9 +290,7 @@ func ImportContext(ctx ctxpkg.Context, tmpl, in, out string) error {
 	}
 	cache := map[string]map[string]string{} // base rel -> id -> translation
 	var files, copied, replaced, kept, unknown, rejected int
-	phase := progress.Start(ctx, progress.Convert, "import", progress.Files, 0)
-
-	err := walkFiles(tmpl, func(rel string) error {
+	phase, err := filewalk.Process(ctx, tmpl, progress.Convert, "import", nil, func(rel string, phase *progress.Tracker) error {
 		src := filepath.Join(tmpl, rel)
 		b, err := os.ReadFile(src)
 		if err != nil {
@@ -447,11 +445,8 @@ func ExportXLIFFContext(ctx ctxpkg.Context, in, out, srcLang, tgtLang string) er
 		return errors.New("XLIFF export requires input and output directories")
 	}
 	var files, units, targets, skipped, dropped int
-	phase := progress.Start(ctx, progress.XLIFF, tgtLang, progress.Files, 0)
-	err := walkFiles(in, func(rel string) error {
-		if !strings.HasSuffix(rel, ".csv") {
-			return nil
-		}
+	match := func(rel string) bool { return strings.HasSuffix(rel, ".csv") }
+	phase, err := filewalk.Process(ctx, in, progress.XLIFF, tgtLang, match, func(rel string, phase *progress.Tracker) error {
 		fh, err := os.Open(filepath.Join(in, rel))
 		if err != nil {
 			return err
@@ -478,6 +473,7 @@ func ExportXLIFFContext(ctx ctxpkg.Context, in, out, srcLang, tgtLang string) er
 			f.Units = append(f.Units, u)
 		}
 		if len(f.Units) == 0 {
+			phase.Advance()
 			return nil
 		}
 
@@ -547,12 +543,8 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 	}
 	var files, units, targets, loose, noRef, missing int
 	var sk skipped
-	phase := progress.Start(ctx, progress.XLIFF, opts.ReferenceDir, progress.Files, 0)
-	err := walkFiles(opts.Input, func(rel string) error {
-		refRel, ok := swapSegment(rel, opts.SourceDir, opts.ReferenceDir)
-		if !ok || !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
-			return nil
-		}
+	phase, err := filewalk.Process(ctx, opts.Input, progress.XLIFF, opts.ReferenceDir, sourceResources(opts.SourceDir), func(rel string, phase *progress.Tracker) error {
+		refRel, _ := swapSegment(rel, opts.SourceDir, opts.ReferenceDir)
 		f, err := parseFile(filepath.Join(opts.Input, rel))
 		if err != nil {
 			return err
@@ -603,6 +595,7 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 			x.Units = append(x.Units, u)
 		}
 		if len(x.Units) == 0 {
+			phase.Advance()
 			return nil
 		}
 
@@ -687,11 +680,7 @@ func Verify(in string) error {
 func VerifyContext(ctx ctxpkg.Context, in string) error {
 	var files, strs int
 	var bad []string
-	phase := progress.Start(ctx, progress.Verify, "", progress.Files, 0)
-	err := walkFiles(in, func(rel string) error {
-		if !strings.HasSuffix(rel, jsonExt) {
-			return nil
-		}
+	phase, err := filewalk.Process(ctx, in, progress.Verify, "", isJSONResource, func(rel string, phase *progress.Tracker) error {
 		b, err := os.ReadFile(filepath.Join(in, rel))
 		if err != nil {
 			return err

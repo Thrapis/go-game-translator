@@ -92,12 +92,12 @@ func extractPak(ctx context.Context, path, out, entry string) error {
 		dir, name string
 		data      []byte
 	}
-	var fonts []fontFile
-	detail, total := entry, 1
-	if entry == "" {
-		detail, total = "fonts", 0
+	type pakEntry struct {
+		dir, name, ext string
+		offset         int
 	}
-	extract := progress.Start(ctx, progress.Extract, detail, progress.Files, total)
+	var selected []pakEntry
+scanDirectory:
 	for range dirs {
 		dir, err := readString(reader)
 		if err != nil {
@@ -127,51 +127,64 @@ func extractPak(ctx context.Context, path, out, entry string) error {
 			if offset >= len(entries) {
 				return fmt.Errorf("%s: unsupported Pak entry reference", name)
 			}
-			data, err := readPakFont(pak, entries[offset:], footer[45:])
-			if err != nil {
-				return fmt.Errorf("%s: %w", name, err)
-			}
+			selected = append(selected, pakEntry{dir, name, ext, offset})
 			if entry != "" {
-				file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
-				if err != nil {
-					return err
-				}
-				_, err = file.Write(data)
-				closeErr := file.Close()
-				if err != nil {
-					return err
-				}
-				if err := extract.Step(closeErr); err != nil {
-					return err
-				}
-				extract.Finish()
-				return nil
+				break scanDirectory
 			}
-			if ext == ".ufont" && len(data) >= 8 {
-				size := uint64(le.Uint32(data))
-				if size >= 4 && size+4 <= uint64(len(data)) {
-					data = data[4 : size+4]
-				}
-			}
-			switch string(data[:min(len(data), 4)]) {
-			case "\x00\x01\x00\x00", "true":
-				ext = ".ttf"
-			case "OTTO":
-				ext = ".otf"
-			case "ttcf":
-				ext = ".ttc"
-			default:
-				return fmt.Errorf("%s: unsupported font signature %x (size %d)", name, data[:min(len(data), 24)], len(data))
-			}
-			fonts = append(fonts, fontFile{dir, strings.TrimSuffix(name, filepath.Ext(name)) + ext, data})
-			extract.Advance()
 		}
 	}
-	if len(fonts) == 0 {
+	if len(selected) == 0 {
 		if entry != "" {
 			return fmt.Errorf("Pak entry %q not found", entry)
 		}
 		return fmt.Errorf("no fonts found")
+	}
+	detail := entry
+	if entry == "" {
+		detail = "fonts"
+	}
+	extract := progress.Start(ctx, progress.Extract, detail, progress.Files, len(selected))
+	var fonts []fontFile
+	for _, item := range selected {
+		dir, name, ext := item.dir, item.name, item.ext
+		data, err := readPakFont(pak, entries[item.offset:], footer[45:])
+		if err != nil {
+			return fmt.Errorf("%s: %w", name, err)
+		}
+		if entry != "" {
+			file, err := os.OpenFile(out, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
+			if err != nil {
+				return err
+			}
+			_, err = file.Write(data)
+			closeErr := file.Close()
+			if err != nil {
+				return err
+			}
+			if err := extract.Step(closeErr); err != nil {
+				return err
+			}
+			extract.Finish()
+			return nil
+		}
+		if ext == ".ufont" && len(data) >= 8 {
+			size := uint64(le.Uint32(data))
+			if size >= 4 && size+4 <= uint64(len(data)) {
+				data = data[4 : size+4]
+			}
+		}
+		switch string(data[:min(len(data), 4)]) {
+		case "\x00\x01\x00\x00", "true":
+			ext = ".ttf"
+		case "OTTO":
+			ext = ".otf"
+		case "ttcf":
+			ext = ".ttc"
+		default:
+			return fmt.Errorf("%s: unsupported font signature %x (size %d)", name, data[:min(len(data), 24)], len(data))
+		}
+		fonts = append(fonts, fontFile{dir, strings.TrimSuffix(name, filepath.Ext(name)) + ext, data})
+		extract.Advance()
 	}
 	extract.Finish()
 	if err := os.Mkdir(out, 0755); err != nil {

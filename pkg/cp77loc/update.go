@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/extract/crowdincsv"
+	"github.com/Thrapis/go-game-translator/internal/filewalk"
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
 	"github.com/Thrapis/go-game-translator/pkg/progress"
@@ -160,11 +161,7 @@ func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 	var st carryStats
 	var sk skipped
 	done := map[string]bool{}
-	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Files, 0)
-	err := walkFiles(opts.Input, func(rel string) error {
-		if _, ok := swapSegment(rel, opts.SourceDir, opts.SourceDir); !ok || !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
-			return nil
-		}
+	phase, err := filewalk.Process(ctx, opts.Input, progress.XLIFF, opts.TargetLang, sourceResources(opts.SourceDir), func(rel string, phase *progress.Tracker) error {
 		f, err := parseFile(filepath.Join(opts.Input, rel))
 		if err != nil {
 			return err
@@ -185,6 +182,7 @@ func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 			src = append(src, xliff.Unit{ID: r.ID, Note: r.Context, Source: toXLIFF(ps)})
 		}
 		if len(src) == 0 {
+			phase.Advance()
 			return nil
 		}
 
@@ -241,32 +239,34 @@ func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 	if err != nil {
 		return err
 	}
+	phase.Finish()
 
 	// Files of the previous version with no counterpart in the new source.
 	var goneFiles, goneUnits int
-	err = walkFiles(opts.Previous, func(rel string) error {
+	matchRemoved := func(rel string) bool {
 		base := strings.TrimSuffix(rel, ".xlf")
-		if base == rel || done[base] {
-			return nil
-		}
+		return base != rel && !done[base]
+	}
+	removed, err := filewalk.Process(ctx, opts.Previous, progress.Verify, "removed XLIFF files", matchRemoved, func(rel string, phase *progress.Tracker) error {
 		us, _, err := readXLIFFUnits(filepath.Join(opts.Previous, rel))
 		if err != nil {
 			return err
 		}
 		goneFiles++
 		goneUnits += len(us)
+		phase.Advance()
 		return nil
 	})
 	if err != nil {
 		return err
 	}
+	removed.Finish()
 
 	fmt.Printf("wrote %d units into %d files -> %s\n", units, files, opts.Output)
 	fmt.Printf("  carried over: %d translations (%d rejected for broken tags in %s)\n", st.Same, rejected, opts.Previous)
 	fmt.Printf("  source changed: %d, new: %d, were untranslated: %d, translation lost its markup: %d\n", st.Changed, st.Added, st.SamePending, st.Broken)
 	fmt.Printf("  removed: %d units, plus %d units in %d files that no longer exist\n", st.Removed, goneUnits, goneFiles)
 	fmt.Printf("  still without a translation: %d (machine translations filled in: %d, dropped for tag mismatch: %d)\n", need-filled, filled, dropped)
-	phase.Finish()
 	return nil
 }
 

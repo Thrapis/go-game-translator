@@ -133,8 +133,12 @@ func extractMatching(ctx context.Context, tocPath, containerPath, match, out str
 		return err
 	}
 	defer container.Close()
-	files := make(map[string][]byte)
-	extract := progress.Start(ctx, progress.Extract, match, progress.Files, 0)
+	type asset struct {
+		name  string
+		chunk uint32
+	}
+	var selected []asset
+	names := make(map[string]bool)
 	err = toc.visitPaths(func(fullPath string, chunk uint32) error {
 		name := path.Base(fullPath)
 		if directory {
@@ -148,22 +152,28 @@ func extractMatching(ctx context.Context, tocPath, containerPath, match, out str
 		if filepath.Base(name) != name || strings.ContainsAny(name, `:\/`) || name == "." || name == ".." {
 			return fmt.Errorf("invalid archive filename %q", name)
 		}
-		if _, exists := files[name]; exists {
+		if names[name] {
 			return fmt.Errorf("filename %q is ambiguous", name)
 		}
-		data, err := toc.readChunk(container, chunk)
-		if err != nil {
-			return fmt.Errorf("%s: %w", name, err)
-		}
-		files[name] = data
-		extract.Advance()
+		names[name] = true
+		selected = append(selected, asset{name, chunk})
 		return nil
 	})
 	if err != nil {
 		return err
 	}
-	if len(files) == 0 {
+	if len(selected) == 0 {
 		return fmt.Errorf("no files matched %q", match)
+	}
+	extract := progress.Start(ctx, progress.Extract, match, progress.Files, len(selected))
+	files := make(map[string][]byte, len(selected))
+	for _, file := range selected {
+		data, err := toc.readChunk(container, file.chunk)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file.name, err)
+		}
+		files[file.name] = data
+		extract.Advance()
 	}
 	extract.Finish()
 	if err := os.Mkdir(out, 0755); err != nil {

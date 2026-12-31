@@ -3,7 +3,12 @@ package unrealloc
 import (
 	"bytes"
 	"crypto/sha1"
+	"os"
+	"path/filepath"
+	"slices"
 	"testing"
+
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 func TestPatchContainerRoundTrip(t *testing.T) {
@@ -38,6 +43,38 @@ func TestPatchContainerRoundTrip(t *testing.T) {
 		if err != nil || !bytes.Equal(got, chunk.data) {
 			t.Fatalf("chunk %d: %q, %v", i, got, err)
 		}
+	}
+
+	root := t.TempDir()
+	tocPath := filepath.Join(root, "fixture.utoc")
+	casPath := filepath.Join(root, "fixture.ucas")
+	if err := os.WriteFile(tocPath, rawTOC, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(casPath, cas, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var extracted []progress.Update
+	ctx := progress.WithObserver(t.Context(), func(u progress.Update) {
+		if u.Phase == progress.Extract {
+			extracted = append(extracted, u)
+		}
+	})
+	out := filepath.Join(root, "selected")
+	if err := extractMatching(ctx, tocPath, casPath, "A", out, false); err != nil {
+		t.Fatal(err)
+	}
+	want := []progress.Update{
+		{Phase: progress.Extract, Detail: "A", Unit: progress.Files, Total: 1},
+		{Phase: progress.Extract, Detail: "A", Unit: progress.Files, Total: 1, Completed: 1},
+		{Phase: progress.Extract, Detail: "A", Unit: progress.Files, Total: 1, Completed: 1, Done: true},
+	}
+	if !slices.Equal(extracted, want) {
+		t.Fatalf("matched extraction updates = %+v; want %+v", extracted, want)
+	}
+	got, err := os.ReadFile(filepath.Join(out, "A.uasset"))
+	if err != nil || !bytes.Equal(got, first.data) {
+		t.Fatalf("extracted asset = %q, %v; want %q", got, err, first.data)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/Thrapis/go-game-translator/internal/filewalk"
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
 	"github.com/Thrapis/go-game-translator/pkg/progress"
@@ -134,16 +135,15 @@ func localizationPath(rel, lang string) bool {
 }
 
 func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) (included, missing int, err error) {
-	phase := progress.Start(ctx, progress.Verify, "XLIFF targets", progress.Files, 0)
-	err = walkFiles(translations, func(rel string) error {
+	match := func(rel string) bool {
+		return strings.HasSuffix(rel, ".xlf") || strings.HasSuffix(rel, ".csv")
+	}
+	phase, err := filewalk.Process(ctx, translations, progress.Verify, "XLIFF targets", match, func(rel string, phase *progress.Tracker) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if strings.HasSuffix(rel, ".csv") {
 			return fmt.Errorf("%s: the build translation tree must contain XLIFF, not CSV", rel)
-		}
-		if !strings.HasSuffix(rel, ".xlf") {
-			return nil
 		}
 		units, rejected, err := readXLIFFUnits(filepath.Join(translations, rel))
 		if err != nil {

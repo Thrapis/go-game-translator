@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Thrapis/go-game-translator/internal/filewalk"
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
 	"github.com/Thrapis/go-game-translator/pkg/progress"
@@ -194,12 +195,12 @@ func PortContext(ctx ctxpkg.Context, opts PortOptions) error {
 	var files, replaced, blanked, kept, noSource, onlyT, onlyF, emptied int
 	var rows [][]string
 	done := map[string]bool{}
-	phase := progress.Start(ctx, progress.Convert, dstDir, progress.Files, 0)
-	err := walkFiles(opts.Template, func(rel string) error {
-		srcRel, ok := swapSegment(rel, dstDir, srcDir)
-		if !ok {
-			return nil
-		}
+	match := func(rel string) bool {
+		_, ok := swapSegment(rel, dstDir, srcDir)
+		return ok
+	}
+	phase, err := filewalk.Process(ctx, opts.Template, progress.Convert, dstDir, match, func(rel string, phase *progress.Tracker) error {
+		srcRel, _ := swapSegment(rel, dstDir, srcDir)
 		b, err := os.ReadFile(filepath.Join(opts.Template, rel))
 		if err != nil {
 			return err

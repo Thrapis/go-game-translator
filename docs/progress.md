@@ -46,15 +46,19 @@ New adapters should pass the same context to delegated tools and reuse the
 phase IDs above. Start a phase at the beginning of a real step. Count work
 only when the unit has been processed successfully; call `Finish` after
 the phase's final checks. Use totals from existing input lists or metadata.
-For a streaming walk, report completed work with a zero total rather than
-adding a planning pass or estimating a percentage.
+For a file tree, collect eligible paths before processing file contents when
+an observer is attached. Count inputs processed, including those that produce
+no output after filtering their contents, so the total is known up front.
+Label those counts as files processed rather than files written. Use an
+indeterminate phase when the workload depends on finding the first match
+or an external tool does not expose intermediate progress.
 
 ## Inventory
 
 | Adapter / tool | Progress reported | Indeterminate or outside the Go adapter |
 | --- | --- | --- |
-| **Cyberpunk 2077** (`cp77loc`) | `Extract`: stock archives completed, including named and recovered resources. `Export`, `Import`, and `Port`: converted/copied output files as the tree is walked. `ExportXLIFF`, `ExportReference`, `Update`: XLIFF files written. `Verify`: verified JSON files. `Build`: import, port, JSON verification, XLIFF target reconciliation, checked/staged CR2W files, and publication of the archive. | No sub-archive estimate for WolvenKit uncook; batch CR2W conversion and WolvenKit packing report opaque phases. Tree walks that filter or discover work have unknown totals. |
-| **Deadlock** (`deadlockloc`) | `Extract`: selected text files downloaded and staged, plus selected compiled artwork entries processed per language. `ExportXLIFF` and `Update`: source groups prepared during discovery, then XLIFF files written. `Pack`: XLIFF inputs processed, SVG/PNG inputs converted, VPK entries encoded, and the archive written. | Steam sign-in, manifest and SteamTracking snapshot lookup, individual CDN reads for artwork, and internal VPK verification have no separate count. |
+| **Cyberpunk 2077** (`cp77loc`) | `Extract`: stock archives completed, including named and recovered resources. `Export`, `Import`, and `Port`: eligible input files processed. `ExportXLIFF`, `ExportReference`, `Update`: eligible CSV or source-locale JSON files processed for the requested language, including inputs that yield no XLIFF; `Update` also counts removed XLIFF groups checked. `Verify`: verified JSON files. `Build`: import, port, JSON verification, XLIFF target reconciliation, checked/staged CR2W files, and publication of the archive. | Path discovery and work inside a single archive have no separate count. Batch CR2W conversion and WolvenKit packing report opaque phases. |
+| **Deadlock** (`deadlockloc`) | `Extract`: selected text files downloaded and staged, plus selected compiled artwork entries processed per language. `ExportXLIFF` and `Update`: eligible source groups prepared, then XLIFF files written. `Pack`: XLIFF inputs processed, SVG/PNG inputs converted, VPK entries encoded, and the archive written. | Steam sign-in, manifest and SteamTracking snapshot lookup, individual CDN reads for artwork, and internal VPK verification have no separate count. |
 | **Drunken Goddess Reflux** (`goddessloc`, `goddessvoice`, `unrealloc`, `binkwav`) | `ExportXLIFF`: text assets processed and XLIFF files written. `Compile`: stock tables processed, edited assets and optional config written. `Prepare`: voice cache entries checked and pending takes resolved when generation is enabled. Shared Unreal and audio tools report the work listed below. | In-flight TTS request, elapsed synthesis time, and work inside a single asset or audio clip are not estimated. |
 | **The Coffin of Andy and Leyley** (`tcoaalxliff`, `csvsplit`) | `ExportXLIFF`: TXT rows paired and XLIFF sections written. `Compile`: input XLIFF sections applied and compiled TXT published. `Split`: CSV sections written. | Initial combined TXT/CSV parsing has no separate count. Artwork/CLD packaging is outside these Go tools. |
 | **ReStory** (`unityloc`) | `Export` and `ExportStoryXLIFF`: bundle search attempts (unknown total because the search stops at a match), then language JSONs written or dialogue entries processed for XLIFF. `ExportXLIFF`: UI keys processed. `Update`: translated input segments per completed batch when machine translation is enabled, then the XLIFF write. `Overlay`: the JSON overlay written. | Bundle discovery, individual bundle decompression, dialogue discovery, and the inspection commands `List`/`Dump` have no separate progress. BepInEx package assembly is outside this tool. |
