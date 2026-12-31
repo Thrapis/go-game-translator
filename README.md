@@ -248,7 +248,11 @@ VPK from reviewed XLIFF. Set `PackOptions.TextOnly` to omit artwork. For
 Steam Guard sign-in, supply a QR callback through `ExtractOptions.ShowQR`
 or use `steamdepot.NewQRLogin` when acquiring depot files separately.
 XLIFF goes through Bellingua's importer; audio and images remain separate
-outputs. Cyberpunk archive extraction still uses WolvenKit.CLI internally;
+outputs. For Cyberpunk, `cp77loc.Build` takes a pinned WolvenKit JSON tree
+and filtered Russian-to-Belarusian XLIFF and writes an `.archive` for the
+specified `DestinationLocale` (for example, `cz-cz`). It reports how many
+supplied targets reached that locale and how many were missing.
+Cyberpunk archive extraction and building use WolvenKit.CLI;
 the JSON, CSV, and XLIFF operations do not require it.
 
 A section-aware format keeps the document skeleton in `extract.Settings.Extra`
