@@ -23,8 +23,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Thrapis/go-game-translator/internal/steamdepot"
+	depotcredentials "github.com/Thrapis/go-game-translator/internal/steamdepot"
 	"github.com/Thrapis/go-game-translator/internal/steamdepot/terminalqr"
+	"github.com/Thrapis/go-game-translator/pkg/steamdepot"
 )
 
 type depotJob struct {
@@ -57,7 +58,7 @@ func main() {
 		os.Exit(2)
 	}
 	if *forget {
-		if err := steamdepot.ForgetQRLogin(); err != nil {
+		if err := depotcredentials.ForgetQRLogin(); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}

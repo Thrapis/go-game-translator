@@ -191,6 +191,7 @@ go run ./tools/cp77loc export|import|verify ...
 ```
 cmd/gametranslator     entrypoint: flags, config, signals, wiring
 tools/                standalone commands (see the inventory above)
+pkg/                  importable game and asset tools, one package per tool
 internal/
   config               YAML schema + loader/validation
   app                  config -> wired pipeline
@@ -228,14 +229,27 @@ internal/
 - **`internal/<name>/`** is for private implementation packages. Extract shared
   code here when multiple commands or the main pipeline need it. For example,
   `internal/unityfs` reads bundles; `tools/unityloc` owns the ReStory workflow.
-- **Public Go packages** are for code another repo needs to call in-process.
-  Add them outside `internal/` as the need arises. The `pkg/` directory is
-  optional; a standalone `package main` remains a command wherever it lives.
+- **`pkg/<name>/`** is for the public Go API of a tool. Keep the corresponding
+  executable under `tools/<name>/` and have it call the package. Go does not
+  give `pkg/` special meaning; this repository uses it to keep public libraries
+  together.
 
-For a Bellingua refresh, Bellingua can own the job sequence: run the downloader
-and game tools against a staging directory, then import the resulting XLIFF.
-The game and asset format rules live here; audio and images are separate
-outputs from the XLIFF import.
+### Using the tools from another Go module
+
+Import a package such as `github.com/Thrapis/go-game-translator/pkg/deadlockloc`.
+All eleven commands in the inventory have a corresponding package under
+[`pkg/`](pkg). Call its named operations directly; `Main`, where present, is
+for launching the existing CLI.
+
+For example, Bellingua can own the job sequence and call
+`deadlockloc.Extract` to stage text and artwork, `deadlockloc.ExportXLIFF`
+to prepare the main and reference trees, and `deadlockloc.Pack` to build a
+VPK from reviewed XLIFF. Set `PackOptions.TextOnly` to omit artwork. For
+Steam Guard sign-in, supply a QR callback through `ExtractOptions.ShowQR`
+or use `steamdepot.NewQRLogin` when acquiring depot files separately.
+XLIFF goes through Bellingua's importer; audio and images remain separate
+outputs. Cyberpunk archive extraction still uses WolvenKit.CLI internally;
+the JSON, CSV, and XLIFF operations do not require it.
 
 A section-aware format keeps the document skeleton in `extract.Settings.Extra`
 and returns only translatable cells as `DataLine`s; its `Compose` splices the

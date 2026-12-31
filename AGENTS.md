@@ -54,6 +54,11 @@ do not treat it as a markup mismatch.
 Test suites need no network or server: the Lingvanex client tests use an
 `httptest` stub, translator tests use echo doubles.
 
+Standalone executables live under `tools/<name>/`; their importable Go APIs
+live under `pkg/<name>/`. Keep existing command paths and reuse the public
+operations from their CLI adapters. Private shared implementation belongs
+under `internal/`.
+
 ## Architecture
 
 ### Config-driven, plugin registries
