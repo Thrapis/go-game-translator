@@ -9,8 +9,8 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/steamdepot"
 )
 
-// Depot is a readable Steam depot. Use Files to list it and Download or
-// OpenFile to read selected content.
+// Depot is a readable Steam depot. Use Files to list it, FileFingerprint to
+// read a file's manifest hash, and Download or OpenFile to read content.
 type Depot = steamdepot.Depot
 
 // File describes an entry in a depot.

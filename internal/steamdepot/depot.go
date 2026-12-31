@@ -11,6 +11,7 @@ import (
 	"crypto/cipher"
 	"crypto/sha1"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -110,6 +111,21 @@ func (d *Depot) Files() []File {
 	return files
 }
 
+// FileFingerprint returns the lowercase hexadecimal SHA-1 recorded for path
+// in the loaded manifest. It uses the same path rules as OpenFile and makes
+// no network requests.
+func (d *Depot) FileFingerprint(path string) (string, error) {
+	path, err := localPath(path)
+	if err != nil {
+		return "", err
+	}
+	file, err := d.manifestFile(path)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(file.hash[:]), nil
+}
+
 // Download downloads exactly the requested files into a new directory under
 // parent. The caller owns the returned directory. On error, any staging
 // directory created by this call is removed.
@@ -159,10 +175,18 @@ func (d *Depot) Download(ctx context.Context, parent string, paths []string) (di
 	return stage, nil
 }
 
-func (d *Depot) fileWithLayout(path string) (depotFile, error) {
+func (d *Depot) manifestFile(path string) (depotFile, error) {
 	file, exists := d.files[path]
 	if !exists {
 		return depotFile{}, fmt.Errorf("depot file %q not found", path)
+	}
+	return file, nil
+}
+
+func (d *Depot) fileWithLayout(path string) (depotFile, error) {
+	file, err := d.manifestFile(path)
+	if err != nil {
+		return depotFile{}, err
 	}
 	file.chunks = slices.Clone(file.chunks)
 	slices.SortFunc(file.chunks, func(a, b depotChunk) int {

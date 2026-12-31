@@ -83,6 +83,36 @@ func TestOpenFileReadsOnlyIntersectingChunks(t *testing.T) {
 	}
 }
 
+func TestFileFingerprintReadsManifestOnly(t *testing.T) {
+	first, second := []byte("hello"), []byte("world")
+	payload := fixtureFile(`game\first.txt`, first,
+		fixtureChunkFields(first[:2], 0, 100), fixtureChunkFields(first[2:], 2, 100))
+	payload = append(payload, fixtureFile(`game\second.txt`, second,
+		fixtureChunkFields(second, 0, 100))...)
+	payload = append(payload, fixtureFile("empty.txt", nil)...)
+	depot, requests := fixtureDepot(t, payload, nil)
+
+	for path, content := range map[string][]byte{
+		"game/first.txt":  first,
+		`game\first.txt`:  first,
+		"game/second.txt": second,
+		"empty.txt":       nil,
+	} {
+		want := fmt.Sprintf("%x", sha1.Sum(content))
+		if got, err := depot.FileFingerprint(path); err != nil || got != want {
+			t.Errorf("FileFingerprint(%q) = %q, %v; want %q", path, got, err, want)
+		}
+	}
+	for _, path := range []string{"", `..\outside.txt`, "missing.txt"} {
+		if got, err := depot.FileFingerprint(path); err == nil || got != "" {
+			t.Errorf("FileFingerprint(%q) = %q, %v; want an empty fingerprint and an error", path, got, err)
+		}
+	}
+	if requests.Load() != 0 {
+		t.Errorf("content requests = %d; want 0", requests.Load())
+	}
+}
+
 func TestDownloadValidatesSelectionBeforeFetching(t *testing.T) {
 	chunk, _ := fixtureChunk(t, []byte("hello"), 0)
 	payload := fixtureFile("valid.txt", []byte("hello"), chunk)
