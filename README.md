@@ -159,7 +159,24 @@ supervises it. To run it yourself instead, set `manage: false` and start
 `third_party/lingvanex-server/start.bat` (or `py server.py`). Model files are
 gitignored.
 
-## Extra tools
+## Standalone tools
+
+Run these commands from the repository root with `go run ./tools/<name>`.
+Each directory owns one command; the groups below describe what it works on.
+
+| Responsibility | Command | What it does |
+| --- | --- | --- |
+| Steam downloads | [`steamdepot`](tools/steamdepot) | Lists or downloads selected files from Steam depots. |
+| Engine assets | [`unrealloc`](tools/unrealloc) | Inspects and extracts Unreal IoStore assets, extracts files from Pak archives, and builds asset patches. |
+| Engine assets | [`binkwav`](tools/binkwav) | Converts extracted Unreal Bink Audio assets to WAV and cooks replacement audio assets. |
+| Game localization | [`cp77loc`](tools/cp77loc) | Extracts Cyberpunk 2077 localization archives, converts between WolvenKit JSON, Crowdin CSV, and XLIFF, and carries translations forward after updates. |
+| Game localization | [`deadlockloc`](tools/deadlockloc) | Extracts Deadlock text and artwork, exports and refreshes XLIFF, and packs translated text and artwork into a VPK. |
+| Game localization | [`goddessloc`](tools/goddessloc) | Exports Drunken Goddess Reflux text assets to XLIFF, carries translations forward, and compiles assets for the separate Belarusian language. |
+| Game localization | [`tcoaalxliff`](tools/tcoaalxliff) | Exports The Coffin of Andy and Leyley `dialogue.txt` to XLIFF and compiles reviewed XLIFF back to TXT. |
+| Game localization | [`unityloc`](tools/unityloc) | Lists and dumps Unity bundle assets; exports and refreshes ReStory UI and dialogue XLIFF and builds the BepInEx text overlay. |
+| Game localization | [`vrisingloc`](tools/vrisingloc) | Exports V Rising's installed localization to XLIFF, carries translations forward, and packages the separate Belarusian client language. |
+| Voice production | [`goddessvoice`](tools/goddessvoice) | Prepares audition batches and generates Drunken Goddess Reflux voice takes from XLIFF, delivery cues, and reference WAVs. |
+| Inspection | [`csvsplit`](tools/csvsplit) | Splits a combined The Coffin of Andy and Leyley `dialogue.csv` into section files. |
 
 ```bash
 # inspection helper: split a combined TCOAAL dialogue.csv into per-section files
@@ -173,6 +190,7 @@ go run ./tools/cp77loc export|import|verify ...
 
 ```
 cmd/gametranslator     entrypoint: flags, config, signals, wiring
+tools/                standalone commands (see the inventory above)
 internal/
   config               YAML schema + loader/validation
   app                  config -> wired pipeline
@@ -189,21 +207,41 @@ internal/
   backend/lingvanex    Lingvanex server process supervisor
   game                 Game interface + optional capabilities + registry
     tcoaal / cyberpunk2077 / taleworld / titanquest
+  steamdepot           Steam depot client used by standalone commands
+  unityfs              Unity asset bundle and serialized asset reader
   wolvenkit            WolvenKit JSON reader + byte-exact string splicer
   xliff                XLIFF 1.2 reader/writer with locked <ph> markup
   valvekv              Valve KeyValues text reader (Source 2 localization files)
   textutil             small string helpers
   plugins              blank-imports every game/format/backend to register them
-tools/csvsplit         inspection helper (combined dialogue.csv -> section files)
-tools/cp77loc          Cyberpunk 2077 WolvenKit JSON <-> Crowdin CSV / XLIFF converter
-tools/deadlockloc      Deadlock localization -> XLIFF; Belarusian XLIFF and artwork -> VPK
 ```
+
+### Where new code belongs
+
+- **`cmd/gametranslator/`** is the entry point for the YAML-driven translation
+  pipeline. Its game adapters belong in `internal/game/`, and its file format
+  adapters belong in `internal/extract/`. A standalone game tool only needs a
+  pipeline adapter if `gametranslator` itself will process that game's files.
+- **`tools/<name>/`** is for standalone commands. Keep game-specific extraction,
+  XLIFF export, refresh, and compiling together when they share the same game
+  rules. Keep format-level commands separate when they can be used across games.
+- **`internal/<name>/`** is for private implementation packages. Extract shared
+  code here when multiple commands or the main pipeline need it. For example,
+  `internal/unityfs` reads bundles; `tools/unityloc` owns the ReStory workflow.
+- **Public Go packages** are for code another repo needs to call in-process.
+  Add them outside `internal/` as the need arises. The `pkg/` directory is
+  optional; a standalone `package main` remains a command wherever it lives.
+
+For a Bellingua refresh, Bellingua can own the job sequence: run the downloader
+and game tools against a staging directory, then import the resulting XLIFF.
+The game and asset format rules live here; audio and images are separate
+outputs from the XLIFF import.
 
 A section-aware format keeps the document skeleton in `extract.Settings.Extra`
 and returns only translatable cells as `DataLine`s; its `Compose` splices the
 translations back and re-serialises.
 
-## Adding a game
+## Adding a game to the translation pipeline
 
 1. New package under `internal/game/<name>/`.
 2. Implement `game.Game` (`Name`, `Analyzer`, `DefaultFormat`, `DefaultDelimiter`).
