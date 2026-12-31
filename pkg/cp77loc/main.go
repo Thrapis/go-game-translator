@@ -36,6 +36,7 @@ package cp77loc
 
 import (
 	"bytes"
+	ctxpkg "context"
 	"errors"
 	"flag"
 	"fmt"
@@ -48,6 +49,7 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const (
@@ -160,11 +162,17 @@ func cmdExport(args []string) error {
 
 // Export converts a WolvenKit JSON tree into a Crowdin CSV tree.
 func Export(in, out string) error {
+	return ExportContext(ctxpkg.Background(), in, out)
+}
+
+// ExportContext is Export with optional progress reporting.
+func ExportContext(ctx ctxpkg.Context, in, out string) error {
 	if in == "" || out == "" {
 		return errors.New("export requires input and output directories")
 	}
 	var files, rows int
 	var sk skipped
+	phase := progress.Start(ctx, progress.Convert, "CSV", progress.Files, 0)
 	err := walkFiles(in, func(rel string) error {
 		if !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
 			return nil
@@ -190,13 +198,14 @@ func Export(in, out string) error {
 		}
 		files++
 		rows += len(rs)
-		return writeFile(filepath.Join(out, csvRel(rel)), buf.Bytes())
+		return phase.Step(writeFile(filepath.Join(out, csvRel(rel)), buf.Bytes()))
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("exported %d rows into %d files (skipped: %d VO placeholders, %d glitch strings) -> %s\n",
 		rows, files, sk.placeholders, sk.glitch, out)
+	phase.Finish()
 	return nil
 }
 
@@ -271,11 +280,17 @@ func cmdImport(args []string) error {
 
 // Import applies a CSV or XLIFF translation tree to the original JSON tree.
 func Import(tmpl, in, out string) error {
+	return ImportContext(ctxpkg.Background(), tmpl, in, out)
+}
+
+// ImportContext is Import with optional progress reporting.
+func ImportContext(ctx ctxpkg.Context, tmpl, in, out string) error {
 	if tmpl == "" || in == "" || out == "" {
 		return errors.New("import requires template, input and output directories")
 	}
 	cache := map[string]map[string]string{} // base rel -> id -> translation
 	var files, copied, replaced, kept, unknown, rejected int
+	phase := progress.Start(ctx, progress.Convert, "import", progress.Files, 0)
 
 	err := walkFiles(tmpl, func(rel string) error {
 		src := filepath.Join(tmpl, rel)
@@ -286,7 +301,7 @@ func Import(tmpl, in, out string) error {
 		dst := filepath.Join(out, rel)
 		if !strings.HasSuffix(rel, jsonExt) {
 			copied++
-			return writeFile(dst, b)
+			return phase.Step(writeFile(dst, b))
 		}
 
 		base := baseRel(rel)
@@ -302,7 +317,7 @@ func Import(tmpl, in, out string) error {
 		}
 		if tr == nil {
 			copied++
-			return writeFile(dst, b)
+			return phase.Step(writeFile(dst, b))
 		}
 
 		f, err := wolvenkit.Parse(b)
@@ -320,13 +335,14 @@ func Import(tmpl, in, out string) error {
 		files++
 		replaced += st.Replaced
 		kept += st.Kept
-		return writeFile(dst, nb)
+		return phase.Step(writeFile(dst, nb))
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("imported %d files (%d strings translated, %d kept as source, %d unknown ids, %d rejected for broken tags); %d copied unchanged -> %s\n",
 		files, replaced, kept, unknown, rejected, copied, out)
+	phase.Finish()
 	return nil
 }
 
@@ -422,10 +438,16 @@ func cmdXLIFF(args []string) error {
 
 // ExportXLIFF converts a Crowdin CSV tree into a reviewable XLIFF tree.
 func ExportXLIFF(in, out, srcLang, tgtLang string) error {
+	return ExportXLIFFContext(ctxpkg.Background(), in, out, srcLang, tgtLang)
+}
+
+// ExportXLIFFContext is ExportXLIFF with optional progress reporting.
+func ExportXLIFFContext(ctx ctxpkg.Context, in, out, srcLang, tgtLang string) error {
 	if in == "" || out == "" {
 		return errors.New("XLIFF export requires input and output directories")
 	}
 	var files, units, targets, skipped, dropped int
+	phase := progress.Start(ctx, progress.XLIFF, tgtLang, progress.Files, 0)
 	err := walkFiles(in, func(rel string) error {
 		if !strings.HasSuffix(rel, ".csv") {
 			return nil
@@ -470,13 +492,14 @@ func ExportXLIFF(in, out, srcLang, tgtLang string) error {
 		files++
 		units += len(f.Units)
 		dropped += len(lost)
-		return writeFile(filepath.Join(out, strings.TrimSuffix(rel, ".csv")+".xlf"), buf.Bytes())
+		return phase.Step(writeFile(filepath.Join(out, strings.TrimSuffix(rel, ".csv")+".xlf"), buf.Bytes()))
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("wrote %d units (%d with a translation to review, %d dropped for tag mismatch) into %d files; %d rows without Cyrillic text skipped -> %s\n",
 		units, targets-dropped, dropped, files, skipped, out)
+	phase.Finish()
 	return nil
 }
 
@@ -514,11 +537,17 @@ type ReferenceOptions struct {
 
 // ExportReference pairs two stock language folders in a reference XLIFF tree.
 func ExportReference(opts ReferenceOptions) error {
+	return ExportReferenceContext(ctxpkg.Background(), opts)
+}
+
+// ExportReferenceContext is ExportReference with optional progress reporting.
+func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 	if opts.Input == "" || opts.Output == "" || opts.SourceDir == "" || opts.ReferenceDir == "" {
 		return errors.New("reference export requires an input tree, output directory and two language folders")
 	}
 	var files, units, targets, loose, noRef, missing int
 	var sk skipped
+	phase := progress.Start(ctx, progress.XLIFF, opts.ReferenceDir, progress.Files, 0)
 	err := walkFiles(opts.Input, func(rel string) error {
 		refRel, ok := swapSegment(rel, opts.SourceDir, opts.ReferenceDir)
 		if !ok || !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
@@ -583,13 +612,14 @@ func ExportReference(opts ReferenceOptions) error {
 		}
 		files++
 		units += len(x.Units)
-		return writeFile(filepath.Join(opts.Output, baseRel(rel)+".xlf"), buf.Bytes())
+		return phase.Step(writeFile(filepath.Join(opts.Output, baseRel(rel)+".xlf"), buf.Bytes()))
 	})
 	if err != nil {
 		return err
 	}
 	fmt.Printf("wrote %d units into %d files: %d with a %s reference (%d with tags differing from the source), %d without one; %d reference files missing -> %s\n",
 		units, files, targets, opts.ReferenceDir, loose, noRef, missing, opts.Output)
+	phase.Finish()
 	return nil
 }
 
@@ -650,8 +680,14 @@ func cmdVerify(args []string) error {
 
 // Verify checks that every JSON resource can be re-encoded byte-for-byte.
 func Verify(in string) error {
+	return VerifyContext(ctxpkg.Background(), in)
+}
+
+// VerifyContext is Verify with optional progress reporting.
+func VerifyContext(ctx ctxpkg.Context, in string) error {
 	var files, strs int
 	var bad []string
+	phase := progress.Start(ctx, progress.Verify, "", progress.Files, 0)
 	err := walkFiles(in, func(rel string) error {
 		if !strings.HasSuffix(rel, jsonExt) {
 			return nil
@@ -675,6 +711,8 @@ func Verify(in string) error {
 			bad = append(bad, fmt.Sprintf("%s: %v", rel, err))
 		case !bytes.Equal(nb, b):
 			bad = append(bad, rel+": re-encoded bytes differ")
+		default:
+			phase.Advance()
 		}
 		files++
 		strs += st.Replaced
@@ -690,5 +728,6 @@ func Verify(in string) error {
 	if len(bad) > 0 {
 		return fmt.Errorf("verify: %d files do not round-trip", len(bad))
 	}
+	phase.Finish()
 	return nil
 }

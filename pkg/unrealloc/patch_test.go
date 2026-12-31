@@ -11,7 +11,7 @@ func TestPatchContainerRoundTrip(t *testing.T) {
 	second := patchChunk{id: [12]byte{2}, path: "Game/Content/Text/B.uasset", data: []byte("second")}
 	header := patchChunk{id: [12]byte{3}, data: []byte("package store")}
 	chunks := []patchChunk{first, second, header}
-	rawTOC, cas, err := encodePatch(chunks, patchDirectory(chunks[:2]), []byte{1, 2, 3}, 8)
+	rawTOC, cas, err := encodePatch(chunks, patchDirectory(chunks[:2]), []byte{1, 2, 3}, 8, func() {})
 	if err != nil {
 		t.Fatal(err)
 	}

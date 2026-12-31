@@ -1,6 +1,7 @@
 package tcoaalxliff
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,18 +11,24 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/extract"
 	"github.com/Thrapis/go-game-translator/internal/extract/tcoaaltxt"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // Compile writes reviewed XLIFF into the dialogue TXT format using the stock
 // source as the template.
 func Compile(sourcePath, dir, out string) error {
+	return CompileContext(context.Background(), sourcePath, dir, out)
+}
+
+// CompileContext is Compile with optional progress reporting.
+func CompileContext(ctx context.Context, sourcePath, dir, out string) error {
 	if sourcePath == "" || dir == "" || out == "" {
 		return fmt.Errorf("compile requires a source TXT, XLIFF directory and output TXT path")
 	}
-	return compile(sourcePath, dir, out)
+	return compile(ctx, sourcePath, dir, out)
 }
 
-func compile(sourcePath, dir, out string) error {
+func compile(ctx context.Context, sourcePath, dir, out string) error {
 	source, err := os.Open(sourcePath)
 	if err != nil {
 		return err
@@ -60,13 +67,17 @@ func compile(sourcePath, dir, out string) error {
 	}
 	seen := make(map[int]bool)
 	count := 0
+	phase := progress.Start(ctx, progress.Convert, "dialogue", progress.Files, len(files))
 	for _, path := range files {
 		n, err := applyXLIFF(path, entries, lines, seen)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		count += n
+		phase.Advance()
 	}
+	phase.Finish()
+	publish := progress.Start(ctx, progress.Publish, "dialogue", progress.Files, 1)
 	stage, err := os.CreateTemp(filepath.Dir(out), ".dialogue-*.tmp")
 	if err != nil {
 		return err
@@ -80,9 +91,10 @@ func compile(sourcePath, dir, out string) error {
 	if closeErr != nil {
 		return closeErr
 	}
-	if err := os.Rename(stage.Name(), out); err != nil {
+	if err := publish.Step(os.Rename(stage.Name(), out)); err != nil {
 		return err
 	}
+	publish.Finish()
 	fmt.Printf("applied %d Belarusian targets -> %s\n", count, out)
 	return nil
 }

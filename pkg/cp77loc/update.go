@@ -2,6 +2,7 @@ package cp77loc
 
 import (
 	"bytes"
+	ctxpkg "context"
 	"errors"
 	"flag"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/extract/crowdincsv"
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // carryStats counts what happened to the units of one XLIFF file (or, summed,
@@ -146,6 +148,11 @@ type UpdateOptions struct {
 
 // Update carries translations into a fresh XLIFF tree.
 func Update(opts UpdateOptions) error {
+	return UpdateContext(ctxpkg.Background(), opts)
+}
+
+// UpdateContext is Update with optional progress reporting.
+func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 	if opts.Input == "" || opts.Previous == "" || opts.Output == "" || opts.SourceDir == "" {
 		return fmt.Errorf("update requires input, previous and output directories and a source language folder")
 	}
@@ -153,6 +160,7 @@ func Update(opts UpdateOptions) error {
 	var st carryStats
 	var sk skipped
 	done := map[string]bool{}
+	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Files, 0)
 	err := walkFiles(opts.Input, func(rel string) error {
 		if _, ok := swapSegment(rel, opts.SourceDir, opts.SourceDir); !ok || !strings.HasSuffix(rel, jsonExt) || isFinal(rel) {
 			return nil
@@ -228,7 +236,7 @@ func Update(opts UpdateOptions) error {
 		}
 		files++
 		units += len(us)
-		return writeFile(filepath.Join(opts.Output, base+".xlf"), buf.Bytes())
+		return phase.Step(writeFile(filepath.Join(opts.Output, base+".xlf"), buf.Bytes()))
 	})
 	if err != nil {
 		return err
@@ -258,6 +266,7 @@ func Update(opts UpdateOptions) error {
 	fmt.Printf("  source changed: %d, new: %d, were untranslated: %d, translation lost its markup: %d\n", st.Changed, st.Added, st.SamePending, st.Broken)
 	fmt.Printf("  removed: %d units, plus %d units in %d files that no longer exist\n", st.Removed, goneUnits, goneFiles)
 	fmt.Printf("  still without a translation: %d (machine translations filled in: %d, dropped for tag mismatch: %d)\n", need-filled, filled, dropped)
+	phase.Finish()
 	return nil
 }
 

@@ -44,6 +44,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/valvekv"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // gameLang maps a project folder / XLIFF language code to the suffix of the
@@ -127,13 +128,14 @@ func ExportXLIFF(ctx context.Context, project, source, target, out string) (XLIF
 	if err := ctx.Err(); err != nil {
 		return XLIFFResult{}, err
 	}
-	files, st, err := buildFiles(project, source, target)
+	files, st, err := buildFilesContext(ctx, project, source, target)
 	if err != nil {
 		return XLIFFResult{}, err
 	}
 	if err := os.MkdirAll(out, 0o755); err != nil {
 		return XLIFFResult{}, err
 	}
+	phase := progress.Start(ctx, progress.XLIFF, target, progress.Files, len(files))
 	for _, f := range files {
 		if err := ctx.Err(); err != nil {
 			return XLIFFResult{}, err
@@ -145,7 +147,9 @@ func ExportXLIFF(ctx context.Context, project, source, target, out string) (XLIF
 		if err := os.WriteFile(filepath.Join(out, f.name+".xlf"), buf.Bytes(), 0o644); err != nil {
 			return XLIFFResult{}, err
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	return XLIFFResult{Files: len(files), Units: st.units, Targets: st.targets, Warnings: st.warnings}, nil
 }
 
@@ -171,6 +175,10 @@ func localizationRoot(project string) string {
 // buildFiles pairs every <source>/**/<group>_<lang>.txt with the target
 // language's file of the same group, sorted by group name.
 func buildFiles(root, source, target string) ([]outFile, stats, error) {
+	return buildFilesContext(context.Background(), root, source, target)
+}
+
+func buildFilesContext(ctx context.Context, root, source, target string) ([]outFile, stats, error) {
 	var st stats
 	srcLang, ok := gameLang[source]
 	if !ok {
@@ -188,6 +196,7 @@ func buildFiles(root, source, target string) ([]outFile, stats, error) {
 	suffix := "_" + srcLang + ".txt"
 
 	var out []outFile
+	phase := progress.Start(ctx, progress.Convert, target, progress.Files, 0)
 	err = filepath.WalkDir(srcRoot, func(p string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
@@ -246,11 +255,13 @@ func buildFiles(root, source, target string) ([]outFile, stats, error) {
 		}
 		st.units += len(x.Units)
 		out = append(out, outFile{name: name, x: x})
+		phase.Advance()
 		return nil
 	})
 	if err != nil {
 		return nil, st, err
 	}
+	phase.Finish()
 	sort.Slice(out, func(i, j int) bool { return out[i].name < out[j].name })
 	return out, st, nil
 }

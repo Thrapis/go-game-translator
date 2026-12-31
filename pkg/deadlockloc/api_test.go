@@ -5,9 +5,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/Thrapis/go-game-translator/pkg/deadlockloc"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 func TestInstalledGameToXLIFFAndVPK(t *testing.T) {
@@ -23,14 +25,20 @@ func TestInstalledGameToXLIFFAndVPK(t *testing.T) {
 	}
 
 	project := filepath.Join(root, "project")
-	extracted, err := deadlockloc.Extract(t.Context(), deadlockloc.ExtractOptions{
+	var completed []progress.Update
+	ctx := progress.WithObserver(t.Context(), func(u progress.Update) {
+		if u.Done {
+			completed = append(completed, u)
+		}
+	})
+	extracted, err := deadlockloc.Extract(ctx, deadlockloc.ExtractOptions{
 		InstalledLocalization: installed, Output: project, Languages: []string{"en"},
 	})
 	if err != nil || extracted.Files != 1 {
 		t.Fatalf("Extract = %+v, %v", extracted, err)
 	}
 	xliffDir := filepath.Join(root, "xliff")
-	exported, err := deadlockloc.ExportXLIFF(t.Context(), project, "en", "be", xliffDir)
+	exported, err := deadlockloc.ExportXLIFF(ctx, project, "en", "be", xliffDir)
 	if err != nil || exported.Files != 1 || exported.Units != 2 || exported.Targets != 0 {
 		t.Fatalf("ExportXLIFF = %+v, %v", exported, err)
 	}
@@ -49,11 +57,22 @@ func TestInstalledGameToXLIFFAndVPK(t *testing.T) {
 	}
 
 	output := filepath.Join(root, "dist", "pak90_dir.vpk")
-	packed, err := deadlockloc.Pack(t.Context(), deadlockloc.PackOptions{
+	packed, err := deadlockloc.Pack(ctx, deadlockloc.PackOptions{
 		Project: project, Output: output, XLIFF: xliffDir, TextOnly: true,
 	})
 	if err != nil || packed.Strings != 1 || packed.Entries != 1 || packed.Images != 0 {
 		t.Fatalf("Pack = %+v, %v", packed, err)
+	}
+	want := []progress.Update{
+		{Phase: progress.Extract, Detail: "text", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
+		{Phase: progress.Convert, Detail: "be", Completed: 1, Unit: progress.Files, Done: true},
+		{Phase: progress.XLIFF, Detail: "be", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
+		{Phase: progress.Convert, Detail: "text", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
+		{Phase: progress.Package, Detail: "VPK", Completed: 1, Total: 1, Unit: progress.Entries, Done: true},
+		{Phase: progress.Publish, Detail: "VPK", Completed: 1, Total: 1, Unit: progress.Files, Done: true},
+	}
+	if !slices.Equal(completed, want) {
+		t.Fatalf("finished phases = %+v; want %+v", completed, want)
 	}
 	vpk, err := os.ReadFile(output)
 	if err != nil {

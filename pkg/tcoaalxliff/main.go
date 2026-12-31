@@ -16,6 +16,7 @@ package tcoaalxliff
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -26,6 +27,7 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/extract/tcoaaltxt"
 	"github.com/Thrapis/go-game-translator/internal/game/tcoaal"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // skipped sections hold identity/metadata, not dialogue.
@@ -60,13 +62,18 @@ func Main() {
 // ExportXLIFF writes one XLIFF per dialogue section. Reference mode preserves
 // target text whose markup differs from the source.
 func ExportXLIFF(source, target, out, sourceLang, targetLang string, reference bool) error {
+	return ExportXLIFFContext(context.Background(), source, target, out, sourceLang, targetLang, reference)
+}
+
+// ExportXLIFFContext is ExportXLIFF with optional progress reporting.
+func ExportXLIFFContext(ctx context.Context, source, target, out, sourceLang, targetLang string, reference bool) error {
 	if source == "" || target == "" || out == "" {
 		return fmt.Errorf("XLIFF export requires source and target TXT paths and an output directory")
 	}
-	return run(source, target, out, sourceLang, targetLang, reference)
+	return run(ctx, source, target, out, sourceLang, targetLang, reference)
 }
 
-func run(sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool) error {
+func run(ctx context.Context, sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool) error {
 	src, err := load(sourcePath)
 	if err != nil {
 		return err
@@ -75,7 +82,7 @@ func run(sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool
 	if err != nil {
 		return err
 	}
-	files, err := buildFiles(src, tgt, srcLang, tgtLang)
+	files, err := buildFiles(ctx, src, tgt, srcLang, tgtLang)
 	if err != nil {
 		return err
 	}
@@ -83,6 +90,7 @@ func run(sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool
 		return err
 	}
 	var units, targets, dropped int
+	phase := progress.Start(ctx, progress.XLIFF, tgtLang, progress.Files, len(files))
 	for _, f := range files {
 		if reference {
 			f.LooseTargetCodes = true
@@ -110,7 +118,9 @@ func run(sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool
 				targets++
 			}
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	fmt.Printf("wrote %d units (%d with a target, %d dropped for tag mismatch) into %d files -> %s\n",
 		units, targets-dropped, dropped, len(files), outDir)
 	return nil
@@ -131,19 +141,21 @@ func load(path string) (*tcoaaltxt.Doc, error) {
 
 // buildFiles pairs the slots of two documents with the same layout into one
 // xliff.File per distinct section, in order of first appearance.
-func buildFiles(src, tgt *tcoaaltxt.Doc, srcLang, tgtLang string) ([]*xliff.File, error) {
+func buildFiles(ctx context.Context, src, tgt *tcoaaltxt.Doc, srcLang, tgtLang string) ([]*xliff.File, error) {
 	se, te := src.Entries(), tgt.Entries()
 	if len(se) != len(te) {
 		return nil, fmt.Errorf("source has %d translatable rows, target %d: not the same document", len(se), len(te))
 	}
 	var files []*xliff.File
 	bySection := map[string]*xliff.File{}
+	phase := progress.Start(ctx, progress.Convert, tgtLang, progress.Entries, len(se))
 	for i, s := range se {
 		t := te[i]
 		if s.Section != t.Section || s.Tag != t.Tag {
 			return nil, fmt.Errorf("row %d: source is %s %s, target is %s %s: not the same document", i, s.Section, s.Tag, t.Section, t.Tag)
 		}
 		if skipped[s.Section] || strings.TrimSpace(s.Value) == "" {
+			phase.Advance()
 			continue
 		}
 		f := bySection[s.Section]
@@ -162,7 +174,9 @@ func buildFiles(src, tgt *tcoaaltxt.Doc, srcLang, tgtLang string) ([]*xliff.File
 			u.State = "needs-review-translation"
 		}
 		f.Units = append(f.Units, u)
+		phase.Advance()
 	}
+	phase.Finish()
 	return files, nil
 }
 

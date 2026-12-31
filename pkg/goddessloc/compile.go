@@ -2,6 +2,7 @@ package goddessloc
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -12,6 +13,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const (
@@ -44,6 +46,11 @@ type CompileOptions struct {
 
 // Compile builds edited game text assets in a new directory.
 func Compile(opts CompileOptions) error {
+	return CompileContext(context.Background(), opts)
+}
+
+// CompileContext is Compile with optional progress reporting.
+func CompileContext(ctx context.Context, opts CompileOptions) error {
 	if opts.Raw == "" || opts.XLIFF == "" || opts.Output == "" {
 		return fmt.Errorf("compile requires a raw asset directory, XLIFF and output directory")
 	}
@@ -90,6 +97,7 @@ func Compile(opts CompileOptions) error {
 		return err
 	}
 	replacements := make(map[string][]byte)
+	convert := progress.Start(ctx, progress.Convert, "text tables", progress.Files, len(paths))
 	for _, path := range paths {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -103,15 +111,22 @@ func Compile(opts CompileOptions) error {
 		if changed {
 			replacements[name] = updated
 		}
+		convert.Advance()
 	}
 	if len(targets) != 0 {
 		return fmt.Errorf("%d translated units have no matching asset text key", len(targets))
 	}
+	convert.Finish()
 	if err := os.Mkdir(opts.Output, 0755); err != nil {
 		return err
 	}
+	outputs := len(replacements)
+	if updatedConfig != nil {
+		outputs++
+	}
+	publish := progress.Start(ctx, progress.Publish, "", progress.Files, outputs)
 	for name, data := range replacements {
-		if err := os.WriteFile(filepath.Join(opts.Output, name), data, 0644); err != nil {
+		if err := publish.Step(os.WriteFile(filepath.Join(opts.Output, name), data, 0644)); err != nil {
 			return err
 		}
 	}
@@ -125,8 +140,11 @@ func Compile(opts CompileOptions) error {
 		if err != nil {
 			return err
 		}
-		return closeErr
+		if err := publish.Step(closeErr); err != nil {
+			return err
+		}
 	}
+	publish.Finish()
 	return nil
 }
 

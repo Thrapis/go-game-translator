@@ -3,6 +3,7 @@ package goddessloc
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 var formatArgument = regexp.MustCompile(`\{[0-9]+\}`)
@@ -42,13 +44,18 @@ func Main() {
 // ExportXLIFF exports extracted Zen text assets. Pass a previous en–be XLIFF
 // path to carry forward translations whose source is unchanged.
 func ExportXLIFF(in, out, previous string) error {
+	return ExportXLIFFContext(context.Background(), in, out, previous)
+}
+
+// ExportXLIFFContext is ExportXLIFF with optional progress reporting.
+func ExportXLIFFContext(ctx context.Context, in, out, previous string) error {
 	if in == "" || out == "" {
 		return fmt.Errorf("XLIFF export requires an input directory and a new output directory")
 	}
-	return exportTables(in, out, previous)
+	return exportTables(ctx, in, out, previous)
 }
 
-func exportTables(in, out, prev string) error {
+func exportTables(ctx context.Context, in, out, prev string) error {
 	prior := make(map[string]xliff.Unit)
 	if prev != "" {
 		data, err := os.ReadFile(prev)
@@ -86,6 +93,7 @@ func exportTables(in, out, prev string) error {
 		docs[i].Original = "Drunken Goddess Reflux"
 		docs[i].LooseTargetCodes = docs[i].TargetLang != "be"
 	}
+	convert := progress.Start(ctx, progress.Convert, "text tables", progress.Files, len(files))
 	for _, path := range files {
 		data, err := os.ReadFile(path)
 		if err != nil {
@@ -101,7 +109,10 @@ func exportTables(in, out, prev string) error {
 				return fmt.Errorf("%s: %w", path, err)
 			}
 		}
+		convert.Advance()
 	}
+	convert.Finish()
+	phase := progress.Start(ctx, progress.XLIFF, "", progress.Files, len(docs))
 	encoded := make([]bytes.Buffer, len(docs))
 	for i := range docs {
 		if _, err := xliff.Write(&encoded[i], &docs[i]); err != nil {
@@ -122,7 +133,9 @@ func exportTables(in, out, prev string) error {
 			return err
 		}
 		fmt.Printf("%s: %d units\n", name, len(doc.Units))
+		phase.Advance()
 	}
+	phase.Finish()
 	return nil
 }
 

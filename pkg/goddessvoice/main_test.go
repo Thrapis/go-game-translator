@@ -176,10 +176,10 @@ func TestEndingVoiceUsesExactSubtitleKey(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := run(xlf, dir, dir, "END_000_VOICE,BATTLE_000", "Charlotte", defaultModel, "", "", false); err != nil {
+	if err := Prepare(Options{XLIFF: xlf, Originals: dir, Output: dir, Keys: "END_000_VOICE,BATTLE_000"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := run(xlf, dir, dir, "END_000", "Charlotte", defaultModel, "", "", false); err == nil {
+	if err := Prepare(Options{XLIFF: xlf, Originals: dir, Output: dir, Keys: "END_000"}); err == nil {
 		t.Fatal("matched the ending title to the spoken WAV")
 	}
 }

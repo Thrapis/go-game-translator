@@ -2,6 +2,7 @@ package deadlockloc
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 func runUpdate(args []string) (err error) {
@@ -29,7 +31,12 @@ func runUpdate(args []string) (err error) {
 
 // Update carries translations from a previous XLIFF tree to the current
 // project. An empty out path selects project/xliff/en-be-out.
-func Update(in, prev, out string) (err error) {
+func Update(in, prev, out string) error {
+	return UpdateContext(context.Background(), in, prev, out)
+}
+
+// UpdateContext is Update with optional progress reporting.
+func UpdateContext(ctx context.Context, in, prev, out string) (err error) {
 	if in == "" || prev == "" {
 		return errors.New("update requires a project and previous XLIFF directory")
 	}
@@ -68,7 +75,7 @@ func Update(in, prev, out string) (err error) {
 	if len(previous) == 0 {
 		return fmt.Errorf("no previous .xlf files in %s", prev)
 	}
-	files, stats, err := buildFiles(in, "en", "be")
+	files, stats, err := buildFilesContext(ctx, in, "en", "be")
 	if err != nil {
 		return err
 	}
@@ -88,6 +95,7 @@ func Update(in, prev, out string) (err error) {
 	}()
 	var carried int
 	written := make(map[string]bool, len(files))
+	phase := progress.Start(ctx, progress.XLIFF, "be", progress.Files, len(files))
 	for _, file := range files {
 		key := strings.ToLower(file.name)
 		if written[key] {
@@ -108,7 +116,9 @@ func Update(in, prev, out string) (err error) {
 		if err := os.WriteFile(filepath.Join(out, file.name+".xlf"), data.Bytes(), 0644); err != nil {
 			return err
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	if invalid != 0 {
 		fmt.Fprintf(os.Stderr, "warn: %d previous targets had invalid inline markup and could not be carried\n", invalid)
 	}

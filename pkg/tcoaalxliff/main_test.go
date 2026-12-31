@@ -36,7 +36,7 @@ func parse(t *testing.T, s string) *tcoaaltxt.Doc {
 }
 
 func TestBuildFiles(t *testing.T) {
-	files, err := buildFiles(parse(t, en), parse(t, be), "en", "be")
+	files, err := buildFiles(t.Context(), parse(t, en), parse(t, be), "en", "be")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -77,7 +77,7 @@ func TestBuildFiles(t *testing.T) {
 
 func TestBuildFilesRejectsMisalignedDocs(t *testing.T) {
 	short := strings.Replace(be, "[CHOICES]\r\n#c2 : \r\n", "", 1)
-	if _, err := buildFiles(parse(t, en), parse(t, short), "en", "be"); err == nil {
+	if _, err := buildFiles(t.Context(), parse(t, en), parse(t, short), "en", "be"); err == nil {
 		t.Fatal("want an error when the two documents have different slots")
 	}
 }

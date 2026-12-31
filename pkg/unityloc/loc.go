@@ -2,6 +2,7 @@ package unityloc
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/unityfs"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // metaKeys are bookkeeping entries inside every language table, not text.
@@ -103,12 +105,16 @@ func keyToken(dec *json.Decoder) (string, error) {
 
 // findTextAsset returns the contents of the first TextAsset named name in the
 // bundles under in.
-func findTextAsset(in, bundleFilter, name string) ([]byte, string, error) {
+func findTextAsset(ctx context.Context, in, bundleFilter, name string) ([]byte, string, error) {
 	paths, err := findBundles(in, bundleFilter)
 	if err != nil {
 		return nil, "", err
 	}
-	for _, p := range paths {
+	scan := progress.Start(ctx, progress.Extract, name, progress.Files, 0)
+	for i, p := range paths {
+		if i > 0 {
+			scan.Advance()
+		}
 		b, err := unityfs.Open(p)
 		if err != nil {
 			continue
@@ -127,10 +133,13 @@ func findTextAsset(in, bundleFilter, name string) ([]byte, string, error) {
 					continue
 				}
 				script, _ := m["m_Script"].(string)
+				scan.Advance()
+				scan.Finish()
 				return []byte(script), filepath.Base(p), nil
 			}
 		}
 	}
+	scan.Add(int64(min(len(paths), 1)))
 	return nil, "", fmt.Errorf("no TextAsset named %q under %s", name, in)
 }
 
@@ -152,10 +161,15 @@ func runExport(args []string) error {
 
 // Export extracts the named localization TextAsset and its language tables.
 func Export(in, out, bundle, asset string) error {
+	return ExportContext(context.Background(), in, out, bundle, asset)
+}
+
+// ExportContext is Export with optional progress reporting.
+func ExportContext(ctx context.Context, in, out, bundle, asset string) error {
 	if in == "" || out == "" || !filepath.IsLocal(asset) || filepath.Base(asset) != asset {
 		return fmt.Errorf("export requires input and output directories and a plain asset name")
 	}
-	raw, from, err := findTextAsset(in, bundle, asset)
+	raw, from, err := findTextAsset(ctx, in, bundle, asset)
 	if err != nil {
 		return err
 	}
@@ -169,6 +183,7 @@ func Export(in, out, bundle, asset string) error {
 	if err := os.WriteFile(filepath.Join(out, asset+".json"), raw, 0o644); err != nil {
 		return err
 	}
+	phase := progress.Start(ctx, progress.Convert, "language tables", progress.Files, len(lf.langs))
 	for _, lang := range lf.langs {
 		t := lf.tables[lang]
 		var buf bytes.Buffer
@@ -187,7 +202,9 @@ func Export(in, out, bundle, asset string) error {
 			return err
 		}
 		fmt.Printf("%-18s %d strings\n", lang, len(t.keys))
+		phase.Advance()
 	}
+	phase.Finish()
 	fmt.Printf("extracted %q from %s -> %s\n", asset, from, out)
 	return nil
 }
@@ -258,6 +275,11 @@ type XLIFFOptions struct {
 
 // ExportXLIFF creates a UI XLIFF from an extracted localization table.
 func ExportXLIFF(opts XLIFFOptions) error {
+	return ExportXLIFFContext(context.Background(), opts)
+}
+
+// ExportXLIFFContext is ExportXLIFF with optional progress reporting.
+func ExportXLIFFContext(ctx context.Context, opts XLIFFOptions) error {
 	if opts.Input == "" || opts.Output == "" {
 		return fmt.Errorf("XLIFF export requires input and output paths")
 	}
@@ -298,9 +320,11 @@ func ExportXLIFF(opts XLIFFOptions) error {
 
 	f := &xliff.File{Original: "Localization.json", SourceLang: opts.SourceLang, TargetLang: opts.TargetLang, LooseTargetCodes: opts.Loose}
 	var targets int
+	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Entries, len(src.keys))
 	for _, k := range src.keys {
 		text := src.m[k]
 		if strings.TrimSpace(text) == "" {
+			phase.Advance()
 			continue
 		}
 		u := xliff.Unit{ID: k, Source: pieces(text)}
@@ -322,6 +346,7 @@ func ExportXLIFF(opts XLIFFOptions) error {
 			targets++
 		}
 		f.Units = append(f.Units, u)
+		phase.Advance()
 	}
 	var buf bytes.Buffer
 	dropped, err := xliff.Write(&buf, f)
@@ -337,6 +362,7 @@ func ExportXLIFF(opts XLIFFOptions) error {
 	if err := os.WriteFile(opts.Output, buf.Bytes(), 0o644); err != nil {
 		return err
 	}
+	phase.Finish()
 	fmt.Printf("wrote %d units (%d with a target, %d dropped for tag mismatch) -> %s\n", len(f.Units), targets-len(dropped), len(dropped), opts.Output)
 	return nil
 }

@@ -2,6 +2,7 @@ package binkwav
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 	"github.com/hajimehoshi/go-mp3"
 )
 
@@ -128,6 +130,11 @@ type CookOptions struct {
 
 // Cook writes replacement Unreal audio assets in a new directory.
 func Cook(opts CookOptions) error {
+	return CookContext(context.Background(), opts)
+}
+
+// CookContext is Cook with optional progress reporting.
+func CookContext(ctx context.Context, opts CookOptions) error {
 	if opts.LevelReference != "" && !opts.Inline {
 		return fmt.Errorf("-level-reference requires -inline")
 	}
@@ -160,6 +167,7 @@ func Cook(opts CookOptions) error {
 		return err
 	}
 	cooked := 0
+	phase := progress.Start(ctx, progress.Convert, "voice assets", progress.Files, len(files))
 	for _, file := range files {
 		ext := filepath.Ext(file)
 		name := strings.TrimSuffix(file, ext)
@@ -202,6 +210,7 @@ func Cook(opts CookOptions) error {
 			alias := name + "_"
 			template, err := os.ReadFile(filepath.Join(opts.Templates, alias+".uasset"))
 			if os.IsNotExist(err) {
+				phase.Advance()
 				continue
 			}
 			if err != nil {
@@ -223,7 +232,9 @@ func Cook(opts CookOptions) error {
 			}
 			cooked++
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	fmt.Printf("Cooked %d voice clips into %s\n", cooked, opts.Output)
 	return nil
 }

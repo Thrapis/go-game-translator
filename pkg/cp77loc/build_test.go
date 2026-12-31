@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 func TestBuildRequiresLocaleDirectory(t *testing.T) {
@@ -123,13 +125,28 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 			return fmt.Errorf("unexpected WolvenKit command %q", args)
 		}
 	}
-	got, err := build(t.Context(), opts, run)
+	var updates []progress.Update
+	ctx := progress.WithObserver(t.Context(), func(u progress.Update) { updates = append(updates, u) })
+	got, err := build(ctx, opts, run)
 	want := BuildResult{Archive: opts.Output, Included: 3, Missing: 1, Resources: 2}
 	if err != nil || got != want {
 		t.Fatalf("build = %+v, %v; want %+v", got, err, want)
 	}
 	if !slices.Equal(calls, []string{"convert", "pack"}) {
 		t.Fatalf("WolvenKit calls = %v", calls)
+	}
+	var packing []progress.Update
+	for _, update := range updates {
+		if update.Phase == progress.Package {
+			packing = append(packing, update)
+		}
+	}
+	wantPacking := []progress.Update{
+		{Phase: progress.Package, Detail: "pl-pl"},
+		{Phase: progress.Package, Detail: "pl-pl", Done: true},
+	}
+	if !slices.Equal(packing, wantPacking) {
+		t.Fatalf("WolvenKit packing updates = %+v; want %+v", packing, wantPacking)
 	}
 	if data, err := os.ReadFile(opts.Output); err != nil || string(data) != "fixture archive" {
 		t.Fatalf("archive = %q, %v", data, err)
@@ -147,8 +164,17 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 		}
 		return nil
 	}
-	if _, err := build(t.Context(), opts, noCompile); err == nil || !strings.Contains(err.Error(), "did not compile") {
+	updates = nil
+	if _, err := build(ctx, opts, noCompile); err == nil || !strings.Contains(err.Error(), "did not compile") {
 		t.Fatalf("build with missing compile output = %v", err)
+	}
+	if want := (progress.Update{Phase: progress.Verify, Detail: "CR2W", Total: 2, Unit: progress.Files}); len(updates) == 0 || updates[len(updates)-1] != want {
+		t.Fatalf("verification should stop at zero completed: %+v", updates)
+	}
+	for _, update := range updates {
+		if update.Phase == progress.Package || update.Phase == progress.Publish {
+			t.Fatalf("build reported later phases after a failed verification: %+v", updates)
+		}
 	}
 	if _, err := os.Stat(opts.Output); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("incomplete archive was published: %v", err)

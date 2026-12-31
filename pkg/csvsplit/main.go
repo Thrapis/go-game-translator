@@ -8,17 +8,24 @@
 package csvsplit
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/extract/tcoaalcsv"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // Split writes one CSV per section. If outDir is empty, the input path without
 // its extension is used.
 func Split(inPath, outDir string) error {
+	return SplitContext(context.Background(), inPath, outDir)
+}
+
+// SplitContext is Split with optional progress reporting.
+func SplitContext(ctx context.Context, inPath, outDir string) error {
 	f, err := os.Open(inPath)
 	if err != nil {
 		return err
@@ -37,7 +44,9 @@ func Split(inPath, outDir string) error {
 		return err
 	}
 
-	for _, name := range doc.Sections() {
+	sections := doc.Sections()
+	phase := progress.Start(ctx, progress.Convert, "CSV sections", progress.Files, len(sections))
+	for _, name := range sections {
 		dst := filepath.Join(outDir, name+".csv")
 		wf, err := os.Create(dst)
 		if err != nil {
@@ -48,7 +57,9 @@ func Split(inPath, outDir string) error {
 		if err != nil {
 			return fmt.Errorf("write %s: %w", dst, err)
 		}
+		phase.Advance()
 	}
-	fmt.Printf("wrote %d section files to %s\n", len(doc.Sections()), outDir)
+	phase.Finish()
+	fmt.Printf("wrote %d section files to %s\n", len(sections), outDir)
 	return nil
 }

@@ -17,6 +17,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const (
@@ -86,6 +88,7 @@ func extractArtwork(ctx context.Context, out, index, lang string, open func(stri
 		}
 		return cmp.Compare(a.offset, b.offset)
 	})
+	phase := progress.Start(ctx, progress.Extract, lang, progress.Entries, len(chosen))
 	for group := chosen; len(group) > 0; {
 		end := 1
 		for end < len(group) && group[end].archive == group[0].archive {
@@ -94,21 +97,22 @@ func extractArtwork(ctx context.Context, out, index, lang string, open func(stri
 		if group[0].archive == 0x7fff {
 			embeddedSize := int64(binary.LittleEndian.Uint32(header[12:16]))
 			embedded := io.NewSectionReader(reader, int64(embeddedStart), embeddedSize)
-			err = writeArtwork(ctx, out, lang, embedded, group[:end], textures)
+			err = writeArtwork(ctx, out, lang, embedded, group[:end], textures, &phase)
 		} else {
-			err = extractArtworkArchive(ctx, out, lang, fmt.Sprintf("%s_%03d.vpk", prefix, group[0].archive), group[:end], textures, open)
+			err = extractArtworkArchive(ctx, out, lang, fmt.Sprintf("%s_%03d.vpk", prefix, group[0].archive), group[:end], textures, open, &phase)
 		}
 		if err != nil {
 			return err
 		}
 		group = group[end:]
 	}
+	phase.Finish()
 	fmt.Printf("extracted %d compiled images to %s\n", len(chosen), filepath.Join(out, "images", "_compiled", lang))
 	return nil
 }
 
 func extractArtworkArchive(ctx context.Context, out, lang, name string, entries []artworkEntry, textures map[string]string,
-	open func(string) (io.ReaderAt, error),
+	open func(string) (io.ReaderAt, error), phase *progress.Tracker,
 ) error {
 	reader, err := open(name)
 	if err != nil {
@@ -117,10 +121,10 @@ func extractArtworkArchive(ctx context.Context, out, lang, name string, entries 
 	if closer, ok := reader.(io.Closer); ok {
 		defer closer.Close()
 	}
-	return writeArtwork(ctx, out, lang, reader, entries, textures)
+	return writeArtwork(ctx, out, lang, reader, entries, textures, phase)
 }
 
-func writeArtwork(ctx context.Context, out, lang string, reader io.ReaderAt, entries []artworkEntry, textures map[string]string) error {
+func writeArtwork(ctx context.Context, out, lang string, reader io.ReaderAt, entries []artworkEntry, textures map[string]string, phase *progress.Tracker) error {
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -155,12 +159,11 @@ func writeArtwork(ctx context.Context, out, lang string, reader io.ReaderAt, ent
 		if editable != "" {
 			if decoded == nil {
 				fmt.Fprintf(os.Stderr, "warn: kept %s as a compiled image; no editable copy could be decoded\n", entry.name)
-				continue
-			}
-			if err := writeArtworkFile(filepath.Join(out, "images", lang, filepath.FromSlash(editable)), decoded); err != nil {
+			} else if err := writeArtworkFile(filepath.Join(out, "images", lang, filepath.FromSlash(editable)), decoded); err != nil {
 				return err
 			}
 		}
+		phase.Advance()
 	}
 	return nil
 }

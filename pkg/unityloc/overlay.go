@@ -2,6 +2,7 @@ package unityloc
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -9,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // overlayTargets reads the translated targets of an XLIFF file in unit order,
@@ -91,6 +93,11 @@ func runOverlay(args []string) error {
 // Overlay compiles any supplied UI and dialogue XLIFF into the plugin's
 // translations.json. At least one input file is required.
 func Overlay(uiPath, dlgPath, out string) error {
+	return OverlayContext(context.Background(), uiPath, dlgPath, out)
+}
+
+// OverlayContext is Overlay with optional progress reporting.
+func OverlayContext(ctx context.Context, uiPath, dlgPath, out string) error {
 	if out == "" || (uiPath == "" && dlgPath == "") {
 		return fmt.Errorf("overlay requires an output path and at least one XLIFF file")
 	}
@@ -106,6 +113,7 @@ func Overlay(uiPath, dlgPath, out string) error {
 			return err
 		}
 	}
+	phase := progress.Start(ctx, progress.Package, "overlay", progress.Files, 1)
 	data, err := writeOverlay(ui, dlg)
 	if err != nil {
 		return err
@@ -113,9 +121,10 @@ func Overlay(uiPath, dlgPath, out string) error {
 	if err := os.MkdirAll(filepath.Dir(out), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(out, data, 0o644); err != nil {
+	if err := phase.Step(os.WriteFile(out, data, 0o644)); err != nil {
 		return err
 	}
+	phase.Finish()
 	fmt.Printf("wrote %d UI and %d dialogue translations -> %s\n", len(ui[0]), len(dlg[0]), out)
 	return nil
 }

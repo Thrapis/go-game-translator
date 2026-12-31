@@ -25,6 +25,8 @@ import (
 
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz/lzma"
+
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const (
@@ -164,6 +166,7 @@ func (d *Depot) Download(ctx context.Context, parent string, paths []string) (di
 			}
 		}
 	}()
+	phase := progress.Start(ctx, progress.Download, "Steam", progress.Files, len(selected))
 	for _, file := range selected {
 		if err := ctx.Err(); err != nil {
 			return "", err
@@ -171,7 +174,9 @@ func (d *Depot) Download(ctx context.Context, parent string, paths []string) (di
 		if err := d.writeFile(ctx, stage, file); err != nil {
 			return "", fmt.Errorf("%s: %w", file.Path, err)
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	return stage, nil
 }
 

@@ -2,6 +2,7 @@ package unrealloc
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"fmt"
 	"io"
@@ -10,13 +11,10 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/kraken"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
-func extractPakFonts(path, out string) error {
-	return extractPak(path, out, "")
-}
-
-func extractPak(path, out, entry string) error {
+func extractPak(ctx context.Context, path, out, entry string) error {
 	pak, err := os.Open(path)
 	if err != nil {
 		return err
@@ -95,6 +93,11 @@ func extractPak(path, out, entry string) error {
 		data      []byte
 	}
 	var fonts []fontFile
+	detail, total := entry, 1
+	if entry == "" {
+		detail, total = "fonts", 0
+	}
+	extract := progress.Start(ctx, progress.Extract, detail, progress.Files, total)
 	for range dirs {
 		dir, err := readString(reader)
 		if err != nil {
@@ -138,7 +141,11 @@ func extractPak(path, out, entry string) error {
 				if err != nil {
 					return err
 				}
-				return closeErr
+				if err := extract.Step(closeErr); err != nil {
+					return err
+				}
+				extract.Finish()
+				return nil
 			}
 			if ext == ".ufont" && len(data) >= 8 {
 				size := uint64(le.Uint32(data))
@@ -157,6 +164,7 @@ func extractPak(path, out, entry string) error {
 				return fmt.Errorf("%s: unsupported font signature %x (size %d)", name, data[:min(len(data), 24)], len(data))
 			}
 			fonts = append(fonts, fontFile{dir, strings.TrimSuffix(name, filepath.Ext(name)) + ext, data})
+			extract.Advance()
 		}
 	}
 	if len(fonts) == 0 {
@@ -165,9 +173,11 @@ func extractPak(path, out, entry string) error {
 		}
 		return fmt.Errorf("no fonts found")
 	}
+	extract.Finish()
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err
 	}
+	publish := progress.Start(ctx, progress.Publish, detail, progress.Files, len(fonts))
 	for _, font := range fonts {
 		rel := filepath.Join(filepath.FromSlash(strings.TrimLeft(font.dir, "/")), font.name)
 		if !filepath.IsLocal(rel) {
@@ -177,10 +187,11 @@ func extractPak(path, out, entry string) error {
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(dest, font.data, 0644); err != nil {
+		if err := publish.Step(os.WriteFile(dest, font.data, 0644)); err != nil {
 			return err
 		}
 	}
+	publish.Finish()
 	fmt.Printf("Extracted %d fonts into %s\n", len(fonts), out)
 	return nil
 }

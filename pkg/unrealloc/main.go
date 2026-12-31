@@ -3,6 +3,7 @@ package unrealloc
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"flag"
 	"fmt"
@@ -13,6 +14,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf16"
+
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const tocMagic = "-==--==--==--==-"
@@ -332,38 +335,73 @@ func Inspect(path, prefix string, out io.Writer) error {
 
 // Extract writes the named IoStore asset to out.
 func Extract(toc, container, name string, out io.Writer) error {
-	return extractFile(toc, container, name, out)
+	return ExtractContext(context.Background(), toc, container, name, out)
+}
+
+// ExtractContext is Extract with optional progress reporting.
+func ExtractContext(ctx context.Context, toc, container, name string, out io.Writer) error {
+	phase := progress.Start(ctx, progress.Extract, name, progress.Files, 1)
+	if err := phase.Step(extractFile(toc, container, name, out)); err != nil {
+		return err
+	}
+	phase.Finish()
+	return nil
 }
 
 // ExtractPrefix extracts files whose names begin with prefix.
 func ExtractPrefix(toc, container, prefix, out string) error {
+	return ExtractPrefixContext(context.Background(), toc, container, prefix, out)
+}
+
+// ExtractPrefixContext is ExtractPrefix with optional progress reporting.
+func ExtractPrefixContext(ctx context.Context, toc, container, prefix, out string) error {
 	if prefix == "" {
 		return fmt.Errorf("extract requires a filename prefix")
 	}
-	return extractMatching(toc, container, prefix, out, false)
+	return extractMatching(ctx, toc, container, prefix, out, false)
 }
 
 // ExtractDirectory extracts files below a matching archive directory suffix.
 func ExtractDirectory(toc, container, suffix, out string) error {
+	return ExtractDirectoryContext(context.Background(), toc, container, suffix, out)
+}
+
+// ExtractDirectoryContext is ExtractDirectory with optional progress reporting.
+func ExtractDirectoryContext(ctx context.Context, toc, container, suffix, out string) error {
 	if suffix == "" {
 		return fmt.Errorf("extract requires an archive directory suffix")
 	}
-	return extractMatching(toc, container, suffix, out, true)
+	return extractMatching(ctx, toc, container, suffix, out, true)
 }
 
 // Replace writes a copy of the IoStore container with edited assets applied.
 func Replace(toc, container, edits, out string) error {
-	return replaceContainer(toc, container, edits, out)
+	return ReplaceContext(context.Background(), toc, container, edits, out)
+}
+
+// ReplaceContext is Replace with optional progress reporting.
+func ReplaceContext(ctx context.Context, toc, container, edits, out string) error {
+	return replaceContainer(ctx, toc, container, edits, out)
 }
 
 // ExtractPak extracts a named file from a supported Pak archive.
 func ExtractPak(archive, entry, out string) error {
-	return extractPak(archive, out, entry)
+	return ExtractPakContext(context.Background(), archive, entry, out)
+}
+
+// ExtractPakContext is ExtractPak with optional progress reporting.
+func ExtractPakContext(ctx context.Context, archive, entry, out string) error {
+	return extractPak(ctx, archive, out, entry)
 }
 
 // ExtractPakFonts extracts fonts from a supported Pak archive.
 func ExtractPakFonts(archive, out string) error {
-	return extractPakFonts(archive, out)
+	return ExtractPakFontsContext(context.Background(), archive, out)
+}
+
+// ExtractPakFontsContext is ExtractPakFonts with optional progress reporting.
+func ExtractPakFontsContext(ctx context.Context, archive, out string) error {
+	return extractPak(ctx, archive, out, "")
 }
 
 // PatchOptions configures an IoStore overlay. Directory scopes asset edits;
@@ -376,6 +414,11 @@ type PatchOptions struct {
 
 // Patch writes a new .pak/.utoc/.ucas overlay.
 func Patch(opts PatchOptions) error {
+	return PatchContext(context.Background(), opts)
+}
+
+// PatchContext is Patch with optional progress reporting.
+func PatchContext(ctx context.Context, opts PatchOptions) error {
 	if opts.TOC == "" || opts.Container == "" || opts.Edits == "" || opts.OutputStem == "" ||
 		(opts.PairedBulk && opts.Directory == "") || (opts.PakEntry == "") != (opts.PakFile == "") {
 		return fmt.Errorf("invalid Unreal patch options")
@@ -391,7 +434,7 @@ func Patch(opts PatchOptions) error {
 		}
 		pak = patchPak(opts.PakEntry, data)
 	}
-	return buildAssetPatch(opts.TOC, opts.Container, opts.Edits, opts.OutputStem, pak, opts.Directory, opts.PairedBulk)
+	return buildAssetPatch(ctx, opts.TOC, opts.Container, opts.Edits, opts.OutputStem, pak, opts.Directory, opts.PairedBulk)
 }
 
 func openTOC(path string) (tocIndex, error) {

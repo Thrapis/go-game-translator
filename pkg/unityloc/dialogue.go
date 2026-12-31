@@ -2,6 +2,7 @@ package unityloc
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/unityfs"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // The game's dialogue lives in a Pixel Crushers Dialogue System database, a
@@ -127,12 +129,16 @@ func dialoguePieces(s string) []xliff.Piece {
 
 // locateObject finds the MonoBehaviour with the given m_Name in the bundles
 // under aa and returns it with its decoded value.
-func locateObject(aa, name string) (path string, b *unityfs.Bundle, f *unityfs.File, o *unityfs.Object, v map[string]any, err error) {
+func locateObject(ctx context.Context, aa, name string) (path string, b *unityfs.Bundle, f *unityfs.File, o *unityfs.Object, v map[string]any, err error) {
 	paths, err := findBundles(aa, "")
 	if err != nil {
 		return "", nil, nil, nil, nil, err
 	}
-	for _, p := range paths {
+	scan := progress.Start(ctx, progress.Extract, name, progress.Files, 0)
+	for i, p := range paths {
+		if i > 0 {
+			scan.Advance()
+		}
 		bu, err := unityfs.Open(p)
 		if err != nil {
 			continue
@@ -148,11 +154,14 @@ func locateObject(aa, name string) (path string, b *unityfs.Bundle, f *unityfs.F
 				}
 				m, err := obj.Read()
 				if err == nil && m["m_Name"] == name && len(asList(m["conversations"])) > 0 {
+					scan.Advance()
+					scan.Finish()
 					return p, bu, file, obj, m, nil
 				}
 			}
 		}
 	}
+	scan.Add(int64(min(len(paths), 1)))
 	return "", nil, nil, nil, nil, fmt.Errorf("no dialogue database named %q under %s", name, aa)
 }
 
@@ -188,6 +197,11 @@ type StoryOptions struct {
 
 // ExportStoryXLIFF extracts ReStory dialogue into an XLIFF file.
 func ExportStoryXLIFF(opts StoryOptions) error {
+	return ExportStoryXLIFFContext(context.Background(), opts)
+}
+
+// ExportStoryXLIFFContext is ExportStoryXLIFF with optional progress reporting.
+func ExportStoryXLIFFContext(ctx context.Context, opts StoryOptions) error {
 	if opts.Game == "" || opts.Output == "" {
 		return fmt.Errorf("story XLIFF export requires a game directory and an output path")
 	}
@@ -195,7 +209,7 @@ func ExportStoryXLIFF(opts StoryOptions) error {
 	if err != nil {
 		return err
 	}
-	_, _, _, _, db, err := locateObject(aa, opts.Database)
+	_, _, _, _, db, err := locateObject(ctx, aa, opts.Database)
 	if err != nil {
 		return err
 	}
@@ -209,6 +223,7 @@ func ExportStoryXLIFF(opts StoryOptions) error {
 	}
 	f := &xliff.File{Original: "RestoryStory", SourceLang: opts.SourceLang, TargetLang: opts.TargetLang, LooseTargetCodes: opts.Loose}
 	var targets int
+	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Entries, len(lines))
 	for _, l := range lines {
 		u := xliff.Unit{ID: l.ID, Source: dialoguePieces(l.Text[opts.Source])}
 		if l.Speaker != "" {
@@ -219,6 +234,7 @@ func ExportStoryXLIFF(opts StoryOptions) error {
 			targets++
 		}
 		f.Units = append(f.Units, u)
+		phase.Advance()
 	}
 	var buf bytes.Buffer
 	dropped, err := xliff.Write(&buf, f)
@@ -234,6 +250,7 @@ func ExportStoryXLIFF(opts StoryOptions) error {
 	if err := os.WriteFile(opts.Output, buf.Bytes(), 0o644); err != nil {
 		return err
 	}
+	phase.Finish()
 	fmt.Printf("wrote %d dialogue lines (%d with a target, %d dropped for tag mismatch) -> %s\n", len(f.Units), targets-len(dropped), len(dropped), opts.Output)
 	return nil
 }

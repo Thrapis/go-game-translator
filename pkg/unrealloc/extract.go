@@ -1,6 +1,7 @@
 package unrealloc
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/iohash"
 	"github.com/Thrapis/go-game-translator/internal/kraken"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 var errUnsupportedCompression = errors.New("unsupported IoStore compression")
@@ -121,7 +123,7 @@ func extractFile(tocPath, containerPath, name string, output io.Writer) error {
 	return err
 }
 
-func extractMatching(tocPath, containerPath, match, out string, directory bool) error {
+func extractMatching(ctx context.Context, tocPath, containerPath, match, out string, directory bool) error {
 	toc, err := openTOC(tocPath)
 	if err != nil {
 		return err
@@ -132,6 +134,7 @@ func extractMatching(tocPath, containerPath, match, out string, directory bool) 
 	}
 	defer container.Close()
 	files := make(map[string][]byte)
+	extract := progress.Start(ctx, progress.Extract, match, progress.Files, 0)
 	err = toc.visitPaths(func(fullPath string, chunk uint32) error {
 		name := path.Base(fullPath)
 		if directory {
@@ -153,6 +156,7 @@ func extractMatching(tocPath, containerPath, match, out string, directory bool) 
 			return fmt.Errorf("%s: %w", name, err)
 		}
 		files[name] = data
+		extract.Advance()
 		return nil
 	})
 	if err != nil {
@@ -161,14 +165,17 @@ func extractMatching(tocPath, containerPath, match, out string, directory bool) 
 	if len(files) == 0 {
 		return fmt.Errorf("no files matched %q", match)
 	}
+	extract.Finish()
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err
 	}
+	publish := progress.Start(ctx, progress.Publish, match, progress.Files, len(files))
 	for name, data := range files {
-		if err := os.WriteFile(filepath.Join(out, name), data, 0644); err != nil {
+		if err := publish.Step(os.WriteFile(filepath.Join(out, name), data, 0644)); err != nil {
 			return err
 		}
 	}
+	publish.Finish()
 	fmt.Printf("Extracted %d files into %s\n", len(files), out)
 	return nil
 }

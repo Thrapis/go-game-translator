@@ -14,6 +14,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const buildSource = "ru-ru"
@@ -85,14 +86,14 @@ func build(ctx ctxpkg.Context, opts BuildOptions, run func(ctxpkg.Context, ...st
 	defer os.RemoveAll(dir)
 
 	translated := filepath.Join(dir, "translated")
-	if err := Import(opts.Raw, opts.XLIFF, translated); err != nil {
+	if err := ImportContext(ctx, opts.Raw, opts.XLIFF, translated); err != nil {
 		return BuildResult{}, fmt.Errorf("import Cyberpunk translations: %w", err)
 	}
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
 	ported := filepath.Join(dir, "ported")
-	if err := Port(PortOptions{
+	if err := PortContext(ctx, PortOptions{
 		From: translated, Template: opts.Raw, Output: ported, SourceDir: buildSource, TargetDir: locale,
 	}); err != nil {
 		return BuildResult{}, fmt.Errorf("port Cyberpunk translations: %w", err)
@@ -100,7 +101,7 @@ func build(ctx ctxpkg.Context, opts BuildOptions, run func(ctxpkg.Context, ...st
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
-	if err := Verify(ported); err != nil {
+	if err := VerifyContext(ctx, ported); err != nil {
 		return BuildResult{}, fmt.Errorf("verify %s localization resources: %w", locale, err)
 	}
 	included, missing, err := countBuildTargets(ctx, opts.XLIFF, ported, locale)
@@ -118,9 +119,11 @@ func build(ctx ctxpkg.Context, opts BuildOptions, run func(ctxpkg.Context, ...st
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
-	if err := publishArchive(archive, output); err != nil {
+	publish := progress.Start(ctx, progress.Publish, locale, progress.Files, 1)
+	if err := publish.Step(publishArchive(archive, output)); err != nil {
 		return BuildResult{}, err
 	}
+	publish.Finish()
 	return BuildResult{Archive: output, Included: included, Missing: missing, Resources: count}, nil
 }
 
@@ -131,6 +134,7 @@ func localizationPath(rel, lang string) bool {
 }
 
 func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) (included, missing int, err error) {
+	phase := progress.Start(ctx, progress.Verify, "XLIFF targets", progress.Files, 0)
 	err = walkFiles(translations, func(rel string) error {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -147,6 +151,7 @@ func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) 
 		}
 		missing += rejected
 		if !slices.ContainsFunc(units, func(unit xliff.Unit) bool { return unit.Target != nil }) {
+			phase.Advance()
 			return nil
 		}
 		got := map[string]string{}
@@ -184,8 +189,12 @@ func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) 
 				missing++
 			}
 		}
+		phase.Advance()
 		return nil
 	})
+	if err == nil {
+		phase.Finish()
+	}
 	return included, missing, err
 }
 
@@ -211,9 +220,12 @@ func packCyberpunk(ctx ctxpkg.Context, run func(ctxpkg.Context, ...string) error
 	}
 	// --outpath flattens the tree. Cook in place, then pack from a separate
 	// resource root containing only the newly compiled CR2W files.
+	convert := progress.Start(ctx, progress.Convert, "CR2W", "", 0)
 	if err := run(ctx, "convert", "deserialize", cook, "--pattern", "*.json.json", "--verbosity", "Quiet"); err != nil {
 		return "", 0, fmt.Errorf("WolvenKit deserialize: %w", err)
 	}
+	convert.Finish()
+	verify := progress.Start(ctx, progress.Verify, "CR2W", progress.Files, len(inputs))
 	for _, input := range inputs {
 		if err := ctx.Err(); err != nil {
 			return "", 0, err
@@ -225,7 +237,10 @@ func packCyberpunk(ctx ctxpkg.Context, run func(ctxpkg.Context, ...string) error
 		if err := moveBuildResource(cook, resources, compiled); err != nil {
 			return "", 0, err
 		}
+		verify.Advance()
 	}
+	verify.Finish()
+	pack := progress.Start(ctx, progress.Package, locale, "", 0)
 	if err := run(ctx, "pack", resources, "-o", work, "--verbosity", "Quiet"); err != nil {
 		return "", 0, fmt.Errorf("WolvenKit pack: %w", err)
 	}
@@ -237,6 +252,7 @@ func packCyberpunk(ctx ctxpkg.Context, run func(ctxpkg.Context, ...string) error
 	if !info.Mode().IsRegular() || info.Size() == 0 {
 		return "", 0, fmt.Errorf("WolvenKit did not create a nonempty archive at %s", archive)
 	}
+	pack.Finish()
 	return archive, len(inputs), nil
 }
 

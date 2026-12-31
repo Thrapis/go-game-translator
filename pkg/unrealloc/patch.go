@@ -2,6 +2,7 @@ package unrealloc
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha1"
 	"crypto/sha256"
 	"fmt"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf16"
 
 	"github.com/Thrapis/go-game-translator/internal/iohash"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 type patchChunk struct {
@@ -23,10 +25,10 @@ type patchChunk struct {
 }
 
 func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
-	return buildAssetPatch(tocPath, casPath, edits, stem, pak, "", false)
+	return buildAssetPatch(context.Background(), tocPath, casPath, edits, stem, pak, "", false)
 }
 
-func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory string, pairedBulk bool) error {
+func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, pak []byte, directory string, pairedBulk bool) error {
 	if !strings.HasSuffix(stem, "_P") {
 		return fmt.Errorf("Unreal patch stem must end in _P")
 	}
@@ -65,6 +67,7 @@ func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory
 		return err
 	}
 	chunks := make([]patchChunk, 0, len(entries)+1)
+	prepare := progress.Start(ctx, progress.Convert, "replacement assets", progress.Files, len(entries))
 	for _, entry := range entries {
 		chunk := paths[entry.Name()]
 		isBulk := pairedBulk && chunk.id[11] == 2 && path.Ext(chunk.path) == ".ubulk"
@@ -76,6 +79,7 @@ func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory
 			return err
 		}
 		chunks = append(chunks, chunk)
+		prepare.Advance()
 	}
 	packages := chunks
 	if pairedBulk {
@@ -86,6 +90,7 @@ func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory
 			return chunk.id[11] != 1
 		})
 	}
+	prepare.Finish()
 	var sourceHeader uint32 = ^uint32(0)
 	for i := 0; i < len(ids); i += 12 {
 		if ids[i+11] == 6 && bytes.Equal(ids[i:i+8], data[56:64]) {
@@ -115,14 +120,18 @@ func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory
 	copy(headerID[:], containerID[:8])
 	headerID[11] = 6
 	chunks = append(chunks, patchChunk{id: headerID, data: patchHeader})
-	patchTOC, patchCAS, err := encodePatch(chunks, directoryIndex, containerID[:8], toc.blockSize)
+	archive := progress.Start(ctx, progress.Package, "IoStore chunks", progress.Entries, len(chunks))
+	patchTOC, patchCAS, err := encodePatch(chunks, directoryIndex, containerID[:8], toc.blockSize, archive.Advance)
 	if err != nil {
 		return err
 	}
-	for _, part := range []struct {
+	archive.Finish()
+	parts := []struct {
 		ext  string
 		data []byte
-	}{{".ucas", patchCAS}, {".utoc", patchTOC}, {".pak", pak}} {
+	}{{".ucas", patchCAS}, {".utoc", patchTOC}, {".pak", pak}}
+	phase := progress.Start(ctx, progress.Publish, "IoStore overlay", progress.Files, len(parts))
+	for _, part := range parts {
 		file, err := os.OpenFile(stem+part.ext, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
@@ -135,7 +144,9 @@ func buildAssetPatch(tocPath, casPath, edits, stem string, pak []byte, directory
 		if closeErr != nil {
 			return closeErr
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	return nil
 }
 
@@ -275,7 +286,7 @@ func patchDirectory(chunks []patchChunk) []byte {
 	return out
 }
 
-func encodePatch(chunks []patchChunk, directory, id []byte, blockSize uint64) ([]byte, []byte, error) {
+func encodePatch(chunks []patchChunk, directory, id []byte, blockSize uint64, advance func()) ([]byte, []byte, error) {
 	header := make([]byte, 144)
 	copy(header, tocMagic)
 	header[16] = 8
@@ -314,6 +325,7 @@ func encodePatch(chunks []patchChunk, directory, id []byte, blockSize uint64) ([
 			cas = append(cas, data[:n]...)
 			data = data[n:]
 		}
+		advance()
 	}
 	le.PutUint32(header[28:], uint32(len(blocks)/12))
 	// Unreal reads the container header through its 16-byte-aligned end.

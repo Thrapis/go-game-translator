@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 
 	"github.com/Thrapis/go-game-translator/internal/steamdepot"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const (
@@ -102,6 +103,7 @@ func (s *trackingSnapshot) download(ctx context.Context, parent string, paths []
 	if err != nil {
 		return "", err
 	}
+	phase := progress.Start(ctx, progress.Download, "SteamTracking", progress.Files, len(paths))
 	for _, name := range paths {
 		blob := s.blobs[name]
 		if !gitSHA(blob.SHA) || blob.Size > 64<<20 {
@@ -125,7 +127,9 @@ func (s *trackingSnapshot) download(ctx context.Context, parent string, paths []
 		if err := os.WriteFile(dest, data, 0600); err != nil {
 			return "", err
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	return stage, nil
 }
 

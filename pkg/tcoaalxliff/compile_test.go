@@ -25,7 +25,7 @@ func TestCompileUsesEnglishFallbackAndKeepsModIdentity(t *testing.T) {
 <trans-unit id="2"><source>Quit</source><target/></trans-unit>
 </body></file></xliff>`
 	write(xlf, document)
-	if err := compile(source, dir, mod); err != nil {
+	if err := Compile(source, dir, mod); err != nil {
 		t.Fatal(err)
 	}
 	want := "[VERSION]\nnew\n[LANGUAGE]\nБеларуская\n[MENUS]\nPlay : Гуляць\nQuit : Quit\n"
@@ -38,7 +38,7 @@ func TestCompileUsesEnglishFallbackAndKeepsModIdentity(t *testing.T) {
 	}
 	check()
 	write(xlf, strings.Replace(document, "<source>Play", "<source>Stale", 1))
-	if err := compile(source, dir, mod); err == nil {
+	if err := Compile(source, dir, mod); err == nil {
 		t.Fatal("accepted a stale source")
 	}
 	check()

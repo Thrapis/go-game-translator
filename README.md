@@ -255,6 +255,10 @@ supplied targets reached that locale and how many were missing.
 Cyberpunk archive extraction and building use WolvenKit.CLI;
 the JSON, CSV, and XLIFF operations do not require it.
 
+For in-process work, attach an observer with `pkg/progress.WithObserver`.
+See the [progress contract and adapter inventory](docs/progress.md) for phase
+IDs, measured work, and operations that remain indeterminate.
+
 A section-aware format keeps the document skeleton in `extract.Settings.Extra`
 and returns only translatable cells as `DataLine`s; its `Compose` splices the
 translations back and re-serialises.

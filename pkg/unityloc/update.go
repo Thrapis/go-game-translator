@@ -23,6 +23,7 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/translate"
 	_ "github.com/Thrapis/go-game-translator/internal/translate/lingvanex"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 var sentinelRe = regexp.MustCompile(`§(\d+)§`)
@@ -224,6 +225,7 @@ func translatePieces(ctx context.Context, t translate.Translator, srcs [][]xliff
 		}
 	}
 	trs := make([]string, 0, len(texts))
+	phase := progress.Start(ctx, progress.Translate, to, progress.Entries, len(texts))
 	for lo := 0; lo < len(texts); lo += batch {
 		hi := min(lo+batch, len(texts))
 		chunk := append([]string(nil), texts[lo:hi]...)
@@ -239,7 +241,9 @@ func translatePieces(ctx context.Context, t translate.Translator, srcs [][]xliff
 			}
 		}
 		trs = append(trs, got...)
+		phase.Add(int64(hi - lo))
 	}
+	phase.Finish()
 	out := make([][]xliff.Piece, len(srcs))
 	done := make([][]string, len(srcs))
 	for i := range segs {
@@ -407,6 +411,7 @@ func writeUpdate(ctx context.Context, tr Translator, prev, cur *xliff.File, opts
 	fmt.Printf("%s: %d units; %d translations kept, %d machine-translated, %d gone from the game\n",
 		filepath.Base(opts.Fresh), len(cur.Units), st.Carried, st.Retranslate, st.Dropped)
 	var buf bytes.Buffer
+	phase := progress.Start(ctx, progress.XLIFF, res.TargetLang, progress.Files, 1)
 	dropped, err := xliff.Write(&buf, res)
 	if err != nil {
 		return err
@@ -420,9 +425,10 @@ func writeUpdate(ctx context.Context, tr Translator, prev, cur *xliff.File, opts
 	if err := os.MkdirAll(filepath.Dir(opts.Output), 0o755); err != nil {
 		return err
 	}
-	if err := os.WriteFile(opts.Output, buf.Bytes(), 0o644); err != nil {
+	if err := phase.Step(os.WriteFile(opts.Output, buf.Bytes(), 0o644)); err != nil {
 		return err
 	}
+	phase.Finish()
 	if tr != nil {
 		fmt.Printf("machine-translated %d units (state %q) -> %s\n", st.Retranslate, opts.State, opts.Output)
 	}

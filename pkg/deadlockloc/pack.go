@@ -19,6 +19,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/valvekv"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 var texturePaths = map[string]string{
@@ -90,22 +91,26 @@ func Pack(ctx context.Context, opts PackOptions) (PackResult, error) {
 	if err != nil {
 		return PackResult{}, err
 	}
-	data, err := writeVPK(files)
+	archive := progress.Start(ctx, progress.Package, "VPK", progress.Entries, len(files))
+	data, err := encodeVPK(files, archive.Advance)
 	if err != nil {
 		return PackResult{}, err
 	}
 	if err := verifyVPK(data, files); err != nil {
 		return PackResult{}, err
 	}
+	archive.Finish()
 	if err := ctx.Err(); err != nil {
 		return PackResult{}, err
 	}
 	if err := os.MkdirAll(filepath.Dir(opts.Output), 0o755); err != nil {
 		return PackResult{}, err
 	}
-	if err := os.WriteFile(opts.Output, data, 0o644); err != nil {
+	publish := progress.Start(ctx, progress.Publish, "VPK", progress.Files, 1)
+	if err := publish.Step(os.WriteFile(opts.Output, data, 0o644)); err != nil {
 		return PackResult{}, err
 	}
+	publish.Finish()
 	return PackResult{
 		Bytes: len(data), Strings: stringsCount, Skipped: skippedCount, Images: imageCount,
 		Entries: len(files), SHA256: sha256.Sum256(data),
@@ -126,6 +131,7 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 	sort.Strings(xlfs)
 	textRoot := localizationRoot(project)
 	stringCount, skippedCount := 0, 0
+	text := progress.Start(ctx, progress.Convert, "text", progress.Files, len(xlfs))
 	for _, path := range xlfs {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, 0, 0, err
@@ -140,6 +146,7 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		}
 		skippedCount += skipped
 		if len(targets) == 0 {
+			text.Advance()
 			continue
 		}
 		src := filepath.Join(textRoot, "en", filepath.FromSlash(f.Original))
@@ -153,7 +160,9 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		}
 		files["resource/localization/"+filepath.ToSlash(f.Original)] = content
 		stringCount += len(targets)
+		text.Advance()
 	}
+	text.Finish()
 
 	if images == "" {
 		return files, stringCount, skippedCount, 0, nil
@@ -165,6 +174,7 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		return nil, 0, 0, 0, err
 	}
 	sort.Strings(svgs)
+	vectors := progress.Start(ctx, progress.Convert, "SVG", progress.Files, len(svgs))
 	for _, path := range svgs {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, 0, 0, err
@@ -186,7 +196,9 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 			files["panorama/images/heroes/hero_names/"+name] = compiled
 			imageCount++
 		}
+		vectors.Advance()
 	}
+	vectors.Finish()
 	var pngs []string
 	err = filepath.WalkDir(images, func(path string, d fs.DirEntry, err error) error {
 		if err == nil && !d.IsDir() && strings.EqualFold(filepath.Ext(path), ".png") {
@@ -202,6 +214,7 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		return nil, 0, 0, 0, err
 	}
 	sort.Strings(pngs)
+	textures := progress.Start(ctx, progress.Convert, "PNG", progress.Files, len(pngs))
 	for _, rel := range pngs {
 		if err := ctx.Err(); err != nil {
 			return nil, 0, 0, 0, err
@@ -224,7 +237,9 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		}
 		files["panorama/images/"+gamePath] = compiled
 		imageCount++
+		textures.Advance()
 	}
+	textures.Finish()
 	return files, stringCount, skippedCount, imageCount, nil
 }
 
@@ -461,6 +476,10 @@ func buildVTEX(template, png []byte) ([]byte, error) {
 }
 
 func writeVPK(files map[string][]byte) ([]byte, error) {
+	return encodeVPK(files, func() {})
+}
+
+func encodeVPK(files map[string][]byte, advance func()) ([]byte, error) {
 	type entry struct {
 		stem string
 		data []byte
@@ -496,6 +515,7 @@ func writeVPK(files map[string][]byte) ([]byte, error) {
 				binary.Write(&tree, binary.LittleEndian, uint32(len(e.data)))
 				binary.Write(&tree, binary.LittleEndian, uint16(0xffff))
 				blob.Write(e.data)
+				advance()
 			}
 			tree.WriteByte(0)
 		}

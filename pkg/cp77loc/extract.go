@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const extractionLanguages = "cz-cz,en-us,ru-ru,pl-pl,ua-ua"
@@ -129,6 +130,7 @@ func extractLocalization(ctx ctxpkg.Context, in, out string, archives []localiza
 			err = errors.Join(err, os.RemoveAll(out))
 		}
 	}()
+	phase := progress.Start(ctx, progress.Extract, "", progress.Files, len(archives))
 	for _, archive := range archives {
 		name := filepath.Join(in, filepath.FromSlash(archive.path()))
 		stage, err := os.MkdirTemp(out, ".wolvenkit-")
@@ -152,7 +154,9 @@ func extractLocalization(ctx ctxpkg.Context, in, out string, archives []localiza
 		}
 		fmt.Printf("%s: %d named resources (%d paths recovered from the subtitle index), %d unresolved paths\n",
 			archive.localizationDir(), count+resolved, resolved, unresolved)
+		phase.Advance()
 	}
+	phase.Finish()
 	return nil
 }
 

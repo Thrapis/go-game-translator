@@ -1,6 +1,7 @@
 package cp77loc
 
 import (
+	ctxpkg "context"
 	"encoding/csv"
 	"errors"
 	"flag"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/Thrapis/go-game-translator/internal/game/cyberpunk2077"
 	"github.com/Thrapis/go-game-translator/internal/wolvenkit"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // portResult is the outcome of porting the strings of one resource onto the
@@ -178,6 +180,11 @@ type PortOptions struct {
 // Port applies the translated source-language entries to another stock
 // language slot, preserving the destination archive's structure.
 func Port(opts PortOptions) error {
+	return PortContext(ctxpkg.Background(), opts)
+}
+
+// PortContext is Port with optional progress reporting.
+func PortContext(ctx ctxpkg.Context, opts PortOptions) error {
 	if opts.From == "" || opts.Template == "" || opts.Output == "" || opts.SourceDir == "" || opts.TargetDir == "" {
 		return fmt.Errorf("port requires input, template and output trees and two language folders")
 	}
@@ -187,6 +194,7 @@ func Port(opts PortOptions) error {
 	var files, replaced, blanked, kept, noSource, onlyT, onlyF, emptied int
 	var rows [][]string
 	done := map[string]bool{}
+	phase := progress.Start(ctx, progress.Convert, dstDir, progress.Files, 0)
 	err := walkFiles(opts.Template, func(rel string) error {
 		srcRel, ok := swapSegment(rel, dstDir, srcDir)
 		if !ok {
@@ -198,14 +206,14 @@ func Port(opts PortOptions) error {
 		}
 		dst := filepath.Join(opts.Output, rel)
 		if !strings.HasSuffix(rel, jsonExt) {
-			return writeFile(dst, b)
+			return phase.Step(writeFile(dst, b))
 		}
 		done[srcRel] = true
 		g, err := parseFile(filepath.Join(opts.From, srcRel))
 		if errors.Is(err, fs.ErrNotExist) {
 			noSource++
 			rows = append(rows, []string{filepath.ToSlash(rel), "", "", "file only in " + dstDir})
-			return writeFile(dst, b)
+			return phase.Step(writeFile(dst, b))
 		}
 		if err != nil {
 			return err
@@ -264,7 +272,7 @@ func Port(opts PortOptions) error {
 			emptied++
 			rows = append(rows, row(gp.Entry.ID, gp.Male, gp.Why))
 		}
-		return writeFile(dst, nb)
+		return phase.Step(writeFile(dst, nb))
 	})
 	if err != nil {
 		return err
@@ -293,6 +301,7 @@ func Port(opts PortOptions) error {
 	fmt.Printf("  ids only in %s: %d (keep their %s text); ids only in %s: %d (dropped)\n", dstDir, onlyT, dstDir, srcDir, onlyF)
 	fmt.Printf("  files only in %s: %d (copied unchanged); files only in %s: %d -> %s\n", dstDir, noSource, srcDir, orphan, opts.Output)
 	fmt.Printf("  of those, %s slots with text that %s has nothing for (empty, VO placeholder or glitch text): %d\n", dstDir, srcDir, emptied)
+	phase.Finish()
 	return nil
 }
 

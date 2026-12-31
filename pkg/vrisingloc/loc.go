@@ -116,16 +116,22 @@ func readBelarusian(r io.Reader) (map[string]xliff.Unit, error) {
 }
 
 func compileTable(en table, units map[string]xliff.Unit) (table, int, error) {
+	return compileTableWithProgress(en, units, func() {})
+}
+
+func compileTableWithProgress(en table, units map[string]xliff.Unit, advance func()) (table, int, error) {
 	out := table{Codes: en.Codes, Nodes: slices.Clone(en.Nodes)}
 	found, translated := 0, 0
 	for i, row := range en.Nodes {
 		unit, ok := units[row.Guid]
 		if !ok {
+			advance()
 			continue
 		}
 		found++
 		target := xliff.Plain(unit.Target)
 		if strings.TrimSpace(target) == "" {
+			advance()
 			continue
 		}
 		if xliff.Plain(unit.Source) != row.Text {
@@ -136,6 +142,7 @@ func compileTable(en table, units map[string]xliff.Unit) (table, int, error) {
 		}
 		out.Nodes[i].Text = target
 		translated++
+		advance()
 	}
 	if found != len(units) {
 		return table{}, 0, fmt.Errorf("XLIFF contains %d GUID(s) absent from current English; refresh the XLIFF", len(units)-found)

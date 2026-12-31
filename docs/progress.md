@@ -1,0 +1,65 @@
+# Progress for game tools
+
+Attach an observer to the context for **one operation**:
+
+```go
+import "github.com/Thrapis/go-game-translator/pkg/progress"
+
+ctx = progress.WithObserver(ctx, func(u progress.Update) {
+    // Display u.Phase and u.Detail, and the counts in u.Unit.
+    // If u.Total == 0, display an indeterminate indicator.
+})
+```
+
+Pass this context to an operation that already takes a context (for example
+`deadlockloc.Pack`, `cp77loc.Build`, or `Depot.Download`). For operations
+that did not take one, use the additive `…Context` variant (for example
+`vrisingloc.CompileContext`). The original functions, CLI output, and tool
+arguments remain available. No observer is installed by default.
+
+## Contract
+
+- **`Phase`** is a stable ID: `download`, `extract`, `convert`, `translate`,
+  `generate`, `xliff`, `verify`, `package`, or `publish`. The same ID can occur
+  more than once in an operation.
+- **`Detail`** is optional display text, such as a language, substep, or
+  format. Do not parse it or use it as an identifier.
+- **`Completed`**, **`Total`**, and **`Unit`** describe one instance of a
+  phase. Counts start at zero and are cumulative in that instance. Units
+  are `files`, `bytes`, or `entries` (records, clips, chunks, or archive
+  members as documented below). `Total = 0` means there is no denominator;
+  work can still accumulate. An opaque phase can omit the unit and keep
+  both counts at zero.
+- An initial update starts each phase, and **`Done`** marks successful
+  completion of that phase without changing its counts. A known total can
+  be reached before validation or finalization finishes. Use the
+  operation's result or error to decide overall success: a later phase can
+  fail, and the adapter may roll back files counted in an earlier phase.
+  Failed phases do not emit `Done`. Validation failures can return before
+  any phase starts.
+- Delivery is synchronous. Keep observers cheap and dispatch to the UI
+  thread if needed. Bind observers per operation so concurrent runs are
+  distinguishable. Observing progress does not change cancellation
+  guarantees. There is no overall percentage or fixed phase sequence.
+
+New adapters should pass the same context to delegated tools and reuse the
+phase IDs above. Start a phase at the beginning of a real step. Count work
+only when the unit has been processed successfully; call `Finish` after
+the phase's final checks. Use totals from existing input lists or metadata.
+For a streaming walk, report completed work with a zero total rather than
+adding a planning pass or estimating a percentage.
+
+## Inventory
+
+| Adapter / tool | Progress reported | Indeterminate or outside the Go adapter |
+| --- | --- | --- |
+| **Cyberpunk 2077** (`cp77loc`) | `Extract`: stock archives completed, including named and recovered resources. `Export`, `Import`, and `Port`: converted/copied output files as the tree is walked. `ExportXLIFF`, `ExportReference`, `Update`: XLIFF files written. `Verify`: verified JSON files. `Build`: import, port, JSON verification, XLIFF target reconciliation, checked/staged CR2W files, and publication of the archive. | No sub-archive estimate for WolvenKit uncook; batch CR2W conversion and WolvenKit packing report opaque phases. Tree walks that filter or discover work have unknown totals. |
+| **Deadlock** (`deadlockloc`) | `Extract`: selected text files downloaded and staged, plus selected compiled artwork entries processed per language. `ExportXLIFF` and `Update`: source groups prepared during discovery, then XLIFF files written. `Pack`: XLIFF inputs processed, SVG/PNG inputs converted, VPK entries encoded, and the archive written. | Steam sign-in, manifest and SteamTracking snapshot lookup, individual CDN reads for artwork, and internal VPK verification have no separate count. |
+| **Drunken Goddess Reflux** (`goddessloc`, `goddessvoice`, `unrealloc`, `binkwav`) | `ExportXLIFF`: text assets processed and XLIFF files written. `Compile`: stock tables processed, edited assets and optional config written. `Prepare`: voice cache entries checked and pending takes resolved when generation is enabled. Shared Unreal and audio tools report the work listed below. | In-flight TTS request, elapsed synthesis time, and work inside a single asset or audio clip are not estimated. |
+| **The Coffin of Andy and Leyley** (`tcoaalxliff`, `csvsplit`) | `ExportXLIFF`: TXT rows paired and XLIFF sections written. `Compile`: input XLIFF sections applied and compiled TXT published. `Split`: CSV sections written. | Initial combined TXT/CSV parsing has no separate count. Artwork/CLD packaging is outside these Go tools. |
+| **ReStory** (`unityloc`) | `Export` and `ExportStoryXLIFF`: bundle search attempts (unknown total because the search stops at a match), then language JSONs written or dialogue entries processed for XLIFF. `ExportXLIFF`: UI keys processed. `Update`: translated input segments per completed batch when machine translation is enabled, then the XLIFF write. `Overlay`: the JSON overlay written. | Bundle discovery, individual bundle decompression, dialogue discovery, and the inspection commands `List`/`Dump` have no separate progress. BepInEx package assembly is outside this tool. |
+| **V Rising** (`vrisingloc`) | `Extract`: stock tables read, XLIFF documents generated, and output files written. `Compile`: English nodes processed, ZIP entries added, and the archive published. | No separate progress within one table read, XLIFF serialization, or ZIP finalization. Standalone font patch tooling is outside this adapter. |
+| **Shared Unreal assets** (`unrealloc`) | `Extract`, `ExtractPrefix`, `ExtractDirectory`, `ExtractPak`, and `ExtractPakFonts`: selected assets extracted, with separate publication for bulk outputs. `Replace`: stock container bytes copied and edit files applied. `Patch`: edit files prepared, IoStore chunks encoded, and output files written. | Index parsing and discovery, individual compressed blocks, and package store construction have no separate count. `Inspect` is a diagnostic listing. |
+| **Shared Unreal audio** (`binkwav`) | `Convert`: asset pairs decoded to WAV. `Cook`: audio inputs processed, including any alias generated for that input. | Decoding, resampling, and encoding inside an individual clip have no separate count. |
+| **Shared Steam access** (`steamdepot`) | `Depot.Download`: selected, deduplicated files downloaded and verified. | Login, manifest acquisition, and reads from `OpenFile` have no separate progress. Manifest listings/fingerprints do not transfer file contents. |
+| **Config-driven translator** (`internal/pipeline`: Cyberpunk, Coffin, TaleWorlds, Titan Quest) | One shared `translate` phase counts matching files after extraction, translation, and composition for each file. | Directory discovery and the stages inside an individual file are not reported separately. TaleWorlds and Titan Quest have no standalone asset or mod-packaging adapter in this repository. |

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Thrapis/go-game-translator/internal/steamdepot/terminalqr"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 	"github.com/Thrapis/go-game-translator/pkg/steamdepot"
 )
 
@@ -359,6 +360,7 @@ func writeLocalization(ctx context.Context, out string, input fs.FS, files []loc
 			err = errors.Join(err, os.RemoveAll(out))
 		}
 	}()
+	phase := progress.Start(ctx, progress.Extract, "text", progress.Files, len(files))
 	for _, file := range files {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -374,7 +376,9 @@ func writeLocalization(ctx context.Context, out string, input fs.FS, files []loc
 		if err := os.WriteFile(target, data, 0644); err != nil {
 			return err
 		}
+		phase.Advance()
 	}
+	phase.Finish()
 	if artwork != nil {
 		return artwork()
 	}

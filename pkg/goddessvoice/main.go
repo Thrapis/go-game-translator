@@ -2,6 +2,7 @@
 package goddessvoice
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 const defaultModel = "elevenlabs/eleven-v4-turbo"
@@ -61,6 +63,11 @@ type Options struct {
 
 // Prepare plans voice takes or generates them when explicitly enabled.
 func Prepare(opts Options) error {
+	return PrepareContext(context.Background(), opts)
+}
+
+// PrepareContext is Prepare with optional progress reporting.
+func PrepareContext(ctx context.Context, opts Options) error {
 	if opts.XLIFF == "" || opts.Originals == "" || opts.Output == "" {
 		return fmt.Errorf("voice preparation requires XLIFF, originals and output")
 	}
@@ -70,10 +77,10 @@ func Prepare(opts Options) error {
 	if opts.Voices == "" {
 		opts.Voices = "Charlotte"
 	}
-	return run(opts.XLIFF, opts.Originals, opts.Output, opts.Keys, opts.Voices, opts.Model, opts.Cues, opts.KeyFile, opts.Generate)
+	return run(ctx, opts.XLIFF, opts.Originals, opts.Output, opts.Keys, opts.Voices, opts.Model, opts.Cues, opts.KeyFile, opts.Generate)
 }
 
-func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool) error {
+func run(ctx context.Context, xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool) error {
 	f, err := os.Open(xlf)
 	if err != nil {
 		return err
@@ -163,6 +170,7 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 	}
 	var pending []generation
 	characters := 0
+	cache := progress.Start(ctx, progress.Verify, "voice cache", progress.Entries, len(jobs))
 	for _, job := range jobs {
 		record, audio := job.files(out)
 		if !reusable(job, record, audio) {
@@ -172,7 +180,9 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 				fmt.Printf("%s / %s: %q\n", job.Original, job.Request.Voice, job.Request.Input)
 			}
 		}
+		cache.Advance()
 	}
+	cache.Finish()
 	fmt.Printf("%d to generate (%d input characters), %d reusable, %d skipped (empty translation or inline codes)\n",
 		len(pending), characters, len(jobs)-len(pending), skipped)
 	if !live || len(pending) == 0 {
@@ -197,9 +207,11 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 	client := &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
+	phase := progress.Start(ctx, progress.Generate, "voice", progress.Entries, len(pending))
 	for _, job := range pending {
 		record, audio := job.files(out)
 		if reusable(job, record, audio) {
+			phase.Advance()
 			continue
 		}
 		if err := os.MkdirAll(filepath.Dir(audio), 0755); err != nil {
@@ -209,7 +221,9 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 			return fmt.Errorf("%s / %s: %w", job.Original, job.Request.Voice, err)
 		}
 		fmt.Println(audio)
+		phase.Advance()
 	}
+	phase.Finish()
 	return nil
 }
 

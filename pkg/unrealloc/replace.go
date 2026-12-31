@@ -1,17 +1,19 @@
 package unrealloc
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 
 	"github.com/Thrapis/go-game-translator/internal/iohash"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // replaceContainer writes a separate pair with unchanged chunk IDs and package
 // store, plus new uncompressed blocks for the edited assets.
-func replaceContainer(tocPath, containerPath, edits, out string) error {
+func replaceContainer(ctx context.Context, tocPath, containerPath, edits, out string) error {
 	data, err := os.ReadFile(tocPath)
 	if err != nil {
 		return err
@@ -60,10 +62,24 @@ func replaceContainer(tocPath, containerPath, edits, out string) error {
 		return err
 	}
 	defer casOut.Close()
-	physical, err := io.Copy(casOut, original)
+	var destination io.Writer = casOut
+	var copyPhase progress.Tracker
+	if progress.Observed(ctx) {
+		total := 0
+		if info, err := original.Stat(); err == nil && info.Mode().IsRegular() {
+			if size := int(info.Size()); int64(size) == info.Size() {
+				total = size
+			}
+		}
+		copyPhase = progress.Start(ctx, progress.Package, "stock container", progress.Bytes, total)
+		destination = countingWriter{Writer: casOut, phase: &copyPhase}
+	}
+	physical, err := io.Copy(destination, original)
 	if err != nil {
 		return err
 	}
+	copyPhase.Finish()
+	phase := progress.Start(ctx, progress.Package, "replacement assets", progress.Files, len(entries))
 	var appended []byte
 	for _, entry := range entries {
 		name := entry.Name()
@@ -109,6 +125,7 @@ func replaceContainer(tocPath, containerPath, edits, out string) error {
 			physical += int64(size)
 			contents = contents[size:]
 		}
+		phase.Advance()
 	}
 	if err := casOut.Close(); err != nil {
 		return err
@@ -126,7 +143,24 @@ func replaceContainer(tocPath, containerPath, edits, out string) error {
 			return err
 		}
 	}
-	return tocOut.Close()
+	if err := tocOut.Close(); err != nil {
+		return err
+	}
+	phase.Finish()
+	return nil
+}
+
+type countingWriter struct {
+	io.Writer
+	phase *progress.Tracker
+}
+
+func (w countingWriter) Write(data []byte) (int, error) {
+	n, err := w.Writer.Write(data)
+	if n > 0 {
+		w.phase.Add(int64(n))
+	}
+	return n, err
 }
 
 func putBigEndian40(data []byte, value uint64) {

@@ -7,6 +7,7 @@ package vrisingloc
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"flag"
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // Main runs the standalone vrisingloc CLI and may exit the process.
@@ -81,6 +83,11 @@ func extractCommand(args []string) error {
 // Extract exports the installed game's stock and reference files to a new
 // directory. Previous is an optional translated en–be XLIFF file.
 func Extract(game, out, previous string) error {
+	return ExtractContext(context.Background(), game, out, previous)
+}
+
+// ExtractContext is Extract with optional progress reporting.
+func ExtractContext(ctx context.Context, game, out, previous string) error {
 	if game == "" || out == "" {
 		return fmt.Errorf("extract requires a game directory and an output directory")
 	}
@@ -92,27 +99,36 @@ func Extract(game, out, previous string) error {
 			return err
 		}
 	}
+	languages := []struct{ code, name string }{
+		{"be", ""}, {"uk", "Ukrainian"}, {"pl", "Polish"}, {"ru", "Russian"},
+	}
+	extract := progress.Start(ctx, progress.Extract, "stock tables", progress.Files, len(languages))
 	en, raw, err := readStock(game, "English")
 	if err != nil {
 		return err
 	}
+	extract.Advance()
 	files := map[string][]byte{filepath.Join("stock", "English.json"): raw}
-	for _, lang := range []struct{ code, name string }{
-		{"be", ""}, {"uk", "Ukrainian"}, {"pl", "Polish"}, {"ru", "Russian"},
-	} {
-		var reference map[string]string
+	references := make(map[string]map[string]string)
+	for _, lang := range languages {
 		if lang.name != "" {
 			loc, raw, err := readStock(game, lang.name)
 			if err != nil {
 				return err
 			}
 			files[filepath.Join("stock", lang.name+".json")] = raw
-			reference = make(map[string]string, len(loc.Nodes))
+			reference := make(map[string]string, len(loc.Nodes))
 			for _, row := range loc.Nodes {
 				reference[row.Guid] = row.Text
 			}
+			references[lang.code] = reference
+			extract.Advance()
 		}
-		doc := exportDocument(en, lang.code, reference, old)
+	}
+	extract.Finish()
+	xliffs := progress.Start(ctx, progress.XLIFF, "", progress.Files, len(languages))
+	for _, lang := range languages {
+		doc := exportDocument(en, lang.code, references[lang.code], old)
 		var b bytes.Buffer
 		dropped, err := xliff.Write(&b, &doc)
 		if err != nil || len(dropped) != 0 {
@@ -126,19 +142,23 @@ func Extract(game, out, previous string) error {
 			}
 		}
 		fmt.Printf("en-%s: %d units, %d targets\n", lang.code, len(doc.Units), targets)
+		xliffs.Advance()
 	}
+	xliffs.Finish()
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err
 	}
+	publish := progress.Start(ctx, progress.Publish, "", progress.Files, len(files))
 	for name, data := range files {
 		path := filepath.Join(out, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
 		}
-		if err := os.WriteFile(path, data, 0644); err != nil {
+		if err := publish.Step(os.WriteFile(path, data, 0644)); err != nil {
 			return err
 		}
 	}
+	publish.Finish()
 	fmt.Println("Exported:", out)
 	return nil
 }
@@ -160,6 +180,11 @@ func compileCommand(args []string) error {
 
 // Compile builds a Belarusian mod ZIP for the installed game.
 func Compile(game, translation, plugin, out string) error {
+	return CompileContext(context.Background(), game, translation, plugin, out)
+}
+
+// CompileContext is Compile with optional progress reporting.
+func CompileContext(ctx context.Context, game, translation, plugin, out string) error {
 	if game == "" || translation == "" || plugin == "" || out == "" {
 		return fmt.Errorf("compile requires game, translation, plugin and output paths")
 	}
@@ -171,10 +196,12 @@ func Compile(game, translation, plugin, out string) error {
 	if err != nil {
 		return err
 	}
-	compiled, count, err := compileTable(en, units)
+	convert := progress.Start(ctx, progress.Convert, "be", progress.Entries, len(en.Nodes))
+	compiled, count, err := compileTableWithProgress(en, units, convert.Advance)
 	if err != nil {
 		return err
 	}
+	convert.Finish()
 	dll, err := os.ReadFile(plugin)
 	if err != nil {
 		return err
@@ -188,14 +215,16 @@ func Compile(game, translation, plugin, out string) error {
 	}
 	var b bytes.Buffer
 	z := zip.NewWriter(&b)
-	for _, entry := range []struct {
+	entries := []struct {
 		name string
 		data []byte
 	}{
 		{"BepInEx/plugins/VRisingBelarusian/VRisingBelarusian.dll", dll},
 		{"VRising_Data/StreamingAssets/Localization/Belarusian.json", text},
 		{"BepInEx/plugins/VRisingBelarusian/English.sha256", fmt.Appendf(nil, "%x\n", sha256.Sum256(raw))},
-	} {
+	}
+	pack := progress.Start(ctx, progress.Package, "ZIP", progress.Entries, len(entries))
+	for _, entry := range entries {
 		w, err := z.Create(entry.name)
 		if err != nil {
 			return err
@@ -203,10 +232,13 @@ func Compile(game, translation, plugin, out string) error {
 		if _, err := w.Write(entry.data); err != nil {
 			return err
 		}
+		pack.Advance()
 	}
 	if err := z.Close(); err != nil {
 		return err
 	}
+	pack.Finish()
+	publish := progress.Start(ctx, progress.Publish, "ZIP", progress.Files, 1)
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {
 		return err
@@ -217,6 +249,8 @@ func Compile(game, translation, plugin, out string) error {
 		os.Remove(out)
 		return fmt.Errorf("could not write ZIP: write=%v close=%v", writeErr, closeErr)
 	}
+	publish.Advance()
+	publish.Finish()
 	fmt.Printf("Compiled %d Belarusian targets, %d English fallback nodes: %s\n", count, len(en.Nodes)-count, out)
 	return nil
 }

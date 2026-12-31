@@ -13,6 +13,7 @@ import (
 	"github.com/Thrapis/go-game-translator/internal/game"
 	"github.com/Thrapis/go-game-translator/internal/markup"
 	"github.com/Thrapis/go-game-translator/internal/translate"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 
 	"log/slog"
 )
@@ -94,10 +95,31 @@ func (p *Pipeline) Run(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return p.translateFolder(ctx, root, p.opts.DestFolder)
+	var phase progress.Tracker
+	if progress.Observed(ctx) {
+		phase = progress.Start(ctx, progress.Translate, p.opts.TargetLang, progress.Files, p.matchingFiles(root))
+	}
+	if err := p.translateFolder(ctx, root, p.opts.DestFolder, &phase); err != nil {
+		return err
+	}
+	phase.Finish()
+	return nil
 }
 
-func (p *Pipeline) translateFolder(ctx context.Context, src *node, dst string) error {
+func (p *Pipeline) matchingFiles(root *node) int {
+	var count int
+	for _, file := range root.files {
+		if p.matchesGlob(file.name) {
+			count++
+		}
+	}
+	for i := range root.folders {
+		count += p.matchingFiles(&root.folders[i])
+	}
+	return count
+}
+
+func (p *Pipeline) translateFolder(ctx context.Context, src *node, dst string, phase *progress.Tracker) error {
 	if err := os.MkdirAll(dst, os.ModePerm); err != nil {
 		return fmt.Errorf("create %s: %w", dst, err)
 	}
@@ -112,6 +134,7 @@ func (p *Pipeline) translateFolder(ctx context.Context, src *node, dst string) e
 		if err := p.translateFile(ctx, f, dst); err != nil {
 			return fmt.Errorf("%s: %w", f.path, err)
 		}
+		phase.Advance()
 	}
 
 	for i := range src.folders {
@@ -120,7 +143,7 @@ func (p *Pipeline) translateFolder(ctx context.Context, src *node, dst string) e
 		if mapped, ok := p.opts.FolderNameMap[name]; ok {
 			name = mapped
 		}
-		if err := p.translateFolder(ctx, sub, filepath.Join(dst, name)); err != nil {
+		if err := p.translateFolder(ctx, sub, filepath.Join(dst, name), phase); err != nil {
 			return err
 		}
 	}
