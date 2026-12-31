@@ -34,21 +34,29 @@ var skipped = map[string]bool{"VERSION": true, "LANGUAGE": true, "FONT": true, "
 func main() {
 	source := flag.String("source", "", "source-language dialogue.txt (required)")
 	target := flag.String("target", "", "translated dialogue.txt (required)")
+	fromXLIFF := flag.String("compile", "", "compile this XLIFF folder into an existing -out dialogue.txt")
+	loose := flag.Bool("reference", false, "preserve reference targets even when their markup differs")
 	out := flag.String("out", "", "folder to write the .xlf files into (required)")
 	srcLang := flag.String("source-lang", "en", "source language code")
 	tgtLang := flag.String("target-lang", "be", "target language code")
 	flag.Parse()
-	if *source == "" || *target == "" || *out == "" {
+	if *source == "" || (*target == "" && *fromXLIFF == "") || *out == "" {
 		flag.Usage()
 		os.Exit(2)
 	}
-	if err := run(*source, *target, *out, *srcLang, *tgtLang); err != nil {
+	var err error
+	if *fromXLIFF != "" {
+		err = compile(*source, *fromXLIFF, *out)
+	} else {
+		err = run(*source, *target, *out, *srcLang, *tgtLang, *loose)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
 	}
 }
 
-func run(sourcePath, targetPath, outDir, srcLang, tgtLang string) error {
+func run(sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool) error {
 	src, err := load(sourcePath)
 	if err != nil {
 		return err
@@ -66,6 +74,14 @@ func run(sourcePath, targetPath, outDir, srcLang, tgtLang string) error {
 	}
 	var units, targets, dropped int
 	for _, f := range files {
+		if reference {
+			f.LooseTargetCodes = true
+			for i := range f.Units {
+				if f.Units[i].Target != nil {
+					f.Units[i].State = "final"
+				}
+			}
+		}
 		var buf bytes.Buffer
 		lost, err := xliff.Write(&buf, f)
 		if err != nil {
@@ -85,7 +101,7 @@ func run(sourcePath, targetPath, outDir, srcLang, tgtLang string) error {
 			}
 		}
 	}
-	fmt.Printf("wrote %d units (%d with a translation to review, %d dropped for tag mismatch) into %d files -> %s\n",
+	fmt.Printf("wrote %d units (%d with a target, %d dropped for tag mismatch) into %d files -> %s\n",
 		units, targets-dropped, dropped, len(files), outDir)
 	return nil
 }

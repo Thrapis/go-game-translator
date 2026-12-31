@@ -225,6 +225,10 @@ func Read(r io.Reader) (*File, []Problem, error) {
 			if err != nil {
 				return nil, nil, fmt.Errorf("xliff: unit %s target: %w", cur.ID, err)
 			}
+			// Some editors serialize untranslated units with an empty target.
+			if len(codes) == 0 && strings.TrimSpace(Plain(ps)) == "" {
+				continue
+			}
 			if reason := resolveCodes(ps, codes, srcCodes); reason != "" {
 				problems = append(problems, Problem{cur.ID, reason})
 				continue

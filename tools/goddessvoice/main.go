@@ -25,6 +25,7 @@ const trailingCue = "[slowly trailing off, drawing out the last syllable]"
 
 var safeName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 var trailingEllipsis = regexp.MustCompile(`(?:…|\.{3})[»”"')\]]*$`)
+var speechTag = regexp.MustCompile(`\[[^\[\]\r\n]+\]`)
 
 func main() {
 	xlf := flag.String("xliff", "", "English–Belarusian XLIFF file")
@@ -33,7 +34,7 @@ func main() {
 	keys := flag.String("keys", "", "comma-separated localization keys (default: all matching keys)")
 	voices := flag.String("voices", "Charlotte", "comma-separated NanoGPT voice names or IDs")
 	model := flag.String("model", defaultModel, "NanoGPT speech model")
-	cues := flag.String("cues", "", "JSON map of keys to cue strings or {before, cue} objects")
+	cues := flag.String("cues", "", "JSON map of keys to cue strings, {before, cue}, or {input}")
 	keyFile := flag.String("key-file", "nanogpt-key-do-not-read.txt", "API key file (read only for generation)")
 	live := flag.Bool("generate", false, "send paid requests; default is dry run")
 	flag.Parse()
@@ -64,11 +65,18 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 	if err != nil {
 		return err
 	}
+	unitKeys := make(map[string]bool, len(doc.Units))
+	for _, unit := range doc.Units {
+		unitKeys[path.Base(unit.ID)] = true
+	}
 	originals := make(map[string]string)
 	for _, entry := range entries {
 		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".wav") {
 			stem := strings.TrimSuffix(entry.Name(), ".wav")
-			key := strings.TrimSuffix(stem, "_VOICE")
+			key := stem
+			if !unitKeys[key] {
+				key = strings.TrimSuffix(stem, "_VOICE")
+			}
 			if prior, exists := originals[key]; exists && prior != stem {
 				return fmt.Errorf("ambiguous original WAV for %s", key)
 			}
@@ -113,17 +121,10 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 			skipped++
 			continue
 		}
-		input := strings.TrimSpace(text)
 		elevenV4 := model == defaultModel || model == "elevenlabs/eleven-v4"
-		if len(cues[key]) != 0 || elevenV4 {
-			input, err = speechInput(text, cues[key])
-			if err != nil {
-				return fmt.Errorf("%s: %w", key, err)
-			}
-		}
-		input = addBelarusianStress(input)
-		if elevenV4 {
-			input = addBelarusianPronunciation(input)
+		input, err := prepareSpeech(text, cues[key], elevenV4)
+		if err != nil {
+			return fmt.Errorf("%s: %w", key, err)
 		}
 		for _, voice := range voiceList {
 			jobs = append(jobs, generation{Unit: unit.ID, Original: stem, Text: text,
@@ -185,6 +186,34 @@ func run(xlf, wavs, out, keys, voices, model, cueFile, keyFile string, live bool
 		fmt.Println(audio)
 	}
 	return nil
+}
+
+func prepareSpeech(text string, raw json.RawMessage, elevenV4 bool) (string, error) {
+	var manual struct {
+		Input *string `json:"input"`
+	}
+	if json.Unmarshal(raw, &manual) == nil && manual.Input != nil {
+		input := strings.TrimSpace(*manual.Input)
+		plain := strings.ReplaceAll(speechTag.ReplaceAllString(input, ""), "\u0301", "")
+		if input == "" || !slices.Equal(strings.Fields(plain), strings.Fields(text)) {
+			return "", errors.New("manual speech input must match the current subtitle apart from tags and stress marks")
+		}
+		return input, nil
+	}
+
+	input := strings.TrimSpace(text)
+	if len(raw) != 0 || elevenV4 {
+		var err error
+		input, err = speechInput(text, raw)
+		if err != nil {
+			return "", err
+		}
+	}
+	input = addBelarusianStress(input)
+	if elevenV4 {
+		input = addBelarusianPronunciation(input)
+	}
+	return input, nil
 }
 
 func speechInput(text string, raw json.RawMessage) (string, error) {

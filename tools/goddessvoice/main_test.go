@@ -150,3 +150,36 @@ func TestGenerateAndReuse(t *testing.T) {
 		t.Fatal("missing audio was treated as reusable")
 	}
 }
+func TestManualSpeechInput(t *testing.T) {
+	raw := json.RawMessage(`{"input":"[softly] Лю́бы…?"}`)
+	got, err := prepareSpeech("Любы…?", raw, true)
+	if err != nil || got != "[softly] Лю́бы…?" {
+		t.Fatalf("manual input: got %q, %v", got, err)
+	}
+	if _, err := prepareSpeech("Любы!", raw, true); err == nil {
+		t.Fatal("accepted manual input after the subtitle changed")
+	}
+}
+
+func TestEndingVoiceUsesExactSubtitleKey(t *testing.T) {
+	dir := t.TempDir()
+	xlf := filepath.Join(dir, "text.xlf")
+	data := `<xliff version="1.2"><file source-language="en" target-language="be"><body>
+<trans-unit id="END_000"><source>Title</source><target>Назва</target></trans-unit>
+<trans-unit id="END_000_VOICE"><source>Spoken line</source><target>Рэпліка</target></trans-unit>
+<trans-unit id="BATTLE_000"><source>Battle line</source><target>Бой</target></trans-unit>
+</body></file></xliff>`
+	for name, content := range map[string]string{
+		"text.xlf": data, "END_000_VOICE.wav": "", "BATTLE_000_VOICE.wav": "",
+	} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := run(xlf, dir, dir, "END_000_VOICE,BATTLE_000", "Charlotte", defaultModel, "", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(xlf, dir, dir, "END_000", "Charlotte", defaultModel, "", "", false); err == nil {
+		t.Fatal("matched the ending title to the spoken WAV")
+	}
+}

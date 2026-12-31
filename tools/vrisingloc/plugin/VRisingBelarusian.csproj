@@ -1,0 +1,24 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net6.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <BepInExDir>$(VRISING_BEPINEX)</BepInExDir>
+  </PropertyGroup>
+  <Target Name="CheckGameReferences" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="!Exists('$(BepInExDir)/interop/ProjectM.HUD.dll')"
+           Text="Set VRISING_BEPINEX to the BepInEx directory of a V Rising client that has generated its interop assemblies." />
+  </Target>
+  <ItemGroup>
+    <Reference Include="$(BepInExDir)/core/0Harmony.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/core/BepInEx.Core.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/core/BepInEx.Unity.IL2CPP.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/core/Il2CppInterop.Runtime.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/Il2Cppmscorlib.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/ProjectM.HUD.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/ProjectM.Shared.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/Stunlock.Core.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/Stunlock.Localization.dll" Private="false" />
+    <Reference Include="$(BepInExDir)/interop/UnityEngine.CoreModule.dll" Private="false" />
+  </ItemGroup>
+</Project>
