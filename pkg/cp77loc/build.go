@@ -18,14 +18,14 @@ import (
 	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
-const buildSource = "ru-ru"
-
-// BuildOptions selects a pinned WolvenKit JSON tree, a filtered ru-to-be
+// BuildOptions selects a pinned WolvenKit JSON tree, a filtered translation
 // XLIFF tree laid out like the output of Update, and the WolvenKit CLI.
+// SourceLocale defaults to "ru-ru".
 // DestinationLocale is the stock locale directory to replace.
 // Output is the path of a new archive; an existing file is never replaced.
 type BuildOptions struct {
 	Raw, XLIFF, WolvenKit, DestinationLocale, Output string
+	SourceLocale                                     string
 }
 
 // BuildResult reports the archive path, the counts of supplied targets found
@@ -63,6 +63,10 @@ func build(ctx ctxpkg.Context, opts BuildOptions, run func(ctxpkg.Context, ...st
 	if opts.Raw == "" || opts.XLIFF == "" || opts.Output == "" {
 		return BuildResult{}, errors.New("build requires raw JSON, filtered XLIFF and an archive path")
 	}
+	source, err := sourceTextLocale(opts.SourceLocale)
+	if err != nil {
+		return BuildResult{}, err
+	}
 	locale := opts.DestinationLocale
 	if !filepath.IsLocal(locale) || !fs.ValidPath(locale) ||
 		strings.ContainsAny(locale, `/\:`+"\x00") || strings.TrimRight(locale, " .") != locale {
@@ -93,19 +97,23 @@ func build(ctx ctxpkg.Context, opts BuildOptions, run func(ctxpkg.Context, ...st
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
-	ported := filepath.Join(dir, "ported")
-	if err := PortContext(ctx, PortOptions{
-		From: translated, Template: opts.Raw, Output: ported, SourceDir: buildSource, TargetDir: locale,
-	}); err != nil {
-		return BuildResult{}, fmt.Errorf("port Cyberpunk translations: %w", err)
+	ported := translated
+	if source != locale {
+		ported = filepath.Join(dir, "ported")
+		if err := PortContext(ctx, PortOptions{
+			From: translated, Template: opts.Raw, Output: ported, SourceDir: source, TargetDir: locale,
+		}); err != nil {
+			return BuildResult{}, fmt.Errorf("port Cyberpunk translations from %s into %s: %w", source, locale, err)
+		}
 	}
 	if err := ctx.Err(); err != nil {
 		return BuildResult{}, err
 	}
-	if err := VerifyContext(ctx, ported); err != nil {
+	matchDestination := func(rel string) bool { return localizationPath(rel, locale) && isJSONResource(rel) }
+	if err := verifyResources(ctx, ported, matchDestination); err != nil {
 		return BuildResult{}, fmt.Errorf("verify %s localization resources: %w", locale, err)
 	}
-	included, missing, err := countBuildTargets(ctx, opts.XLIFF, ported, locale)
+	included, missing, err := countBuildTargets(ctx, opts.XLIFF, ported, source, locale)
 	if err != nil {
 		return BuildResult{}, err
 	}
@@ -134,7 +142,7 @@ func localizationPath(rel, lang string) bool {
 		strings.HasPrefix(name, "ep1/localization/"+lang+"/")
 }
 
-func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) (included, missing int, err error) {
+func countBuildTargets(ctx ctxpkg.Context, translations, ported, source, locale string) (included, missing int, err error) {
 	match := func(rel string) bool {
 		return strings.HasSuffix(rel, ".xlf") || strings.HasSuffix(rel, ".csv")
 	}
@@ -155,8 +163,8 @@ func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) 
 			return nil
 		}
 		got := map[string]string{}
-		if localizationPath(rel, buildSource) {
-			name, _ := swapSegment(rel, buildSource, locale)
+		if localizationPath(rel, source) {
+			name, _ := swapSegment(rel, source, locale)
 			resource := strings.TrimSuffix(name, ".xlf") + jsonExt
 			// Import maps onscreens_final to onscreens, so the duplicate has
 			// no independently supplied targets.
@@ -200,7 +208,7 @@ func countBuildTargets(ctx ctxpkg.Context, translations, ported, locale string) 
 
 func packCyberpunk(ctx ctxpkg.Context, run func(ctxpkg.Context, ...string) error, work, ported, locale string) (string, int, error) {
 	cook := filepath.Join(work, "cook")
-	resources := filepath.Join(work, "belarusian_text")
+	resources := filepath.Join(work, "localized_text")
 	var inputs []string
 	err := walkFiles(ported, func(rel string) error {
 		if err := ctx.Err(); err != nil {

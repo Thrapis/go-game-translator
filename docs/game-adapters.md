@@ -9,7 +9,7 @@ and an optional `progress.WithObserver`.
 
 | Adapter | Supported input and work | Output and identity | Public operations | Integration overlap or gap at the start of this work |
 |---|---|---|---|---|
-| Cyberpunk 2077 (`cp77loc`) | Steam manifests, installed base and Phantom Liberty text archives with WolvenKit; WolvenKit JSON, Crowdin CSV, and XLIFF; port and verify JSON; build into a caller-selected locale | Archive metadata; original archive paths; WolvenKit `base/` and `ep1/` trees; XLIFF keeps source resource paths and entry IDs (`@male` for the male variant); packed `.archive` | `InspectSteamText`, `SteamText.Files/Download`, `TextLocales`, `StageInstalledArchives`, `StageRawText`, `Extract`, `Export`, `ExportTextXLIFF`, `ExportXLIFF`, `ExportReference`, `Import`, `Update`, `Port`, `Verify`, `Build` | Bellingua repeats Steam depot/archive selection, installed archive staging, JSON selection, and language mapping. Source-only XLIFF used an empty previous tree. |
+| Cyberpunk 2077 (`cp77loc`) | Windows Steam manifests and installed base/Phantom Liberty text archives; WolvenKit JSON, Crowdin CSV, and XLIFF; caller-selected source, references, and replacement locale | Archive metadata; original archive paths; WolvenKit `base/` and `ep1/` trees; XLIFF keeps source resource paths and entry IDs (`@male` for the male variant); packed `.archive` | `TextLocaleCatalog`, `ReferenceLanguages`, `ReplacementSlots`, `InspectSteamText`, `SteamText.Files/Download`, `TextLocalesFor`, `StageInstalledArchives`, `StageRawText`, `Extract`, `ExportTextXLIFFWithOptions`, `Build`, and the existing [conversion APIs](#public-additions) | WolvenKit is required for archive extraction and packaging. |
 | Deadlock (`deadlockloc`) | Installed localization files, Steam, English-only SteamTracking, or a staged language tree; optional VPK artwork; source and official reference pairs; text-only or text-plus-art VPK | Manifest metadata plus staged paths; per-group `.xlf` with stock token IDs; VPK and optional extracted artwork | `InspectSteamText`, `SteamText.ManifestID/Files/Download`, `DiscoverText`, `StageText`, `Extract`, `ExportXLIFF`, `Update`, `Pack`, `PackFiltered` | Bellingua repeats Steam depot/text selection, byte accounting and grouped local text selection. Existing Steam extract also processes artwork and legacy `Pack` applies a review-state rule. |
 | Drunken Goddess Reflux (`goddessloc`) | Steam or installed Windows IoStore pair and companion Pak, or extracted localization text assets; optionally carry previous Belarusian XLIFF | `en-{be,ja,ru,pl}/localization.xlf` keyed by asset and stock key; compiled assets or loadable Belarusian `.pak/.utoc/.ucas` overlay | `InspectSteamText`, `SteamText.ManifestID/Files/Download`, `DiscoverArchives`, `ExtractText`, `ExportXLIFF`, `Compile`, `Build` | The external scripts supply depot IDs and paths and call `unrealloc` for extraction and packaging. |
 | ReStory (`unityloc`) | Installed Unity bundles or extracted UI tables; Russian UI/dialogue and official English references; optionally carry XLIFF forward via a caller-supplied translator | Language JSON; `Localization.xlf` by stock key; `RestoryStory.xlf` by stock hex ID; loader overlay JSON | `List`, `Dump`, `Export`, `ExportInstalledXLIFF`, `ExportXLIFF`, `ExportStoryXLIFF`, `PlanUpdate`, `Update`, `Overlay` | CLI-only update planning; local wrapper supplies installed bundle paths and game field mappings. |
@@ -55,13 +55,18 @@ func (*Depot) FileInfo(path string) (FileInfo, error)
 func DownloadSelected(ctx context.Context, parent string, selections []Selection) (string, error)
 
 // cp77loc
+func TextLocaleCatalog() []TextLocale
+func ReferenceLanguages(sourceLocale string) ([]TextLocale, error)
+func ReplacementSlots() []TextLocale
 func InspectSteamText(ctx context.Context, opts SteamTextOptions) (*SteamText, error)
 func (*SteamText) Files() []SteamTextFile
 func (*SteamText) Download(ctx context.Context, parent string) (string, error)
 func TextLocales(destination string, references []string) ([]string, error)
+func TextLocalesFor(opts TextOptions) ([]string, error)
 func StageInstalledArchives(ctx context.Context, installed, out string, locales []string) ([]StagedFile, error)
 func StageRawText(ctx context.Context, raw, out string, locales []string) ([]StagedFile, error)
 func ExportTextXLIFF(ctx context.Context, raw, out, destination string, references []string) error
+func ExportTextXLIFFWithOptions(ctx context.Context, raw, out string, opts TextOptions) error
 
 // deadlockloc
 func InspectSteamText(ctx context.Context, opts SteamTextOptions) (*SteamText, error)
@@ -167,11 +172,82 @@ return vrisingloc.CompileFromStock(ctx, filepath.Join(stage, "stock", "English.j
     filteredXLIFF, pluginDLL, zipPath)
 ```
 
+## Cyberpunk text languages
+
+The [Windows base content depot](https://steamdb.info/depot/1091501/) (app
+`1091500`, depot `1091501`) and [Windows Phantom Liberty content depot](https://steamdb.info/depot/2138330/)
+(app and depot `2138330`) list the same 19 official text languages. Each filename
+below appears under `archive/pc/content/` in the base game and `archive/pc/ep1/`
+in Phantom Liberty. The [game locale codes](https://github.com/CDPR-Modding-Documentation/Cyberpunk-Modding-Docs/blob/main/modding-guides/everything-else/how-to-translate-a-mod.md#internal-naming-convention-for-supported-languages)
+are the WolvenKit directories under `base/localization/` and `ep1/localization/`.
+
+| Language | Game locale | XLIFF tag | Archive filename (both depots) |
+|---|---|---|---|
+| Arabic | `ar-ar` | `ar` | `lang_ar_text.archive` |
+| Czech | `cz-cz` | `cs` | `lang_cs_text.archive` |
+| German | `de-de` | `de` | `lang_de_text.archive` |
+| English | `en-us` | `en` | `lang_en_text.archive` |
+| Spanish (Spain) | `es-es` | `es-ES` | `lang_es-es_text.archive` |
+| Spanish (Latin America) | `es-mx` | `es-MX` | `lang_es-mx_text.archive` |
+| French | `fr-fr` | `fr` | `lang_fr_text.archive` |
+| Hungarian | `hu-hu` | `hu` | `lang_hu_text.archive` |
+| Italian | `it-it` | `it` | `lang_it_text.archive` |
+| Japanese | `jp-jp` | `ja` | `lang_ja_text.archive` |
+| Korean | `kr-kr` | `ko` | `lang_ko_text.archive` |
+| Polish | `pl-pl` | `pl` | `lang_pl_text.archive` |
+| Portuguese (Brazil) | `pt-br` | `pt-BR` | `lang_pt_text.archive` |
+| Russian | `ru-ru` | `ru` | `lang_ru_text.archive` |
+| Thai | `th-th` | `th` | `lang_th_text.archive` |
+| Turkish | `tr-tr` | `tr` | `lang_tr_text.archive` |
+| Ukrainian | `ua-ua` | `uk` | `lang_ua_text.archive` |
+| Chinese (Simplified) | `zh-cn` | `zh-CN` | `lang_zh-cn_text.archive` |
+| Chinese (Traditional) | `zh-tw` | `zh-TW` | `lang_zh-tw_text.archive` |
+
+Use `TextLocaleCatalog()` for the source selector and documented base/expansion
+availability. `ReferenceLanguages(sourceLocale)` excludes only the selected
+source. `ReplacementSlots()` lists the official locations supported by `Build`,
+including the source slot itself. Pass game locale codes for source and
+replacement, and XLIFF tags for target and references. For example:
+
+```go
+opts := cp77loc.TextOptions{
+    SourceLocale: "en-us", TargetLanguage: "be", DestinationLocale: "jp-jp",
+    References: []string{"ru", "ja"},
+}
+locales, err := cp77loc.TextLocalesFor(opts) // en-us, jp-jp, ru-ru; Japanese once
+if err != nil {
+    return err
+}
+// Acquire and extract these locales, or stage them from an existing raw tree.
+return cp77loc.ExportTextXLIFFWithOptions(ctx, raw, xliffOut, opts)
+```
+
+The options-based export writes the translation input to `translation/` and
+references to `references/<tag>/`, so the translation target can also be
+requested as an official reference. Pass the same `SourceLocale` and
+`DestinationLocale` to `Build`, with the filtered translation XLIFF as input.
+The options-based export preserves ordinary source text in any script and
+does not borrow source strings from the replacement slot. The original
+`TextLocales` and `ExportTextXLIFF` keep the Russian-to-Belarusian workflow
+and its layout (`be/`, `en/`, `uk/`, etc.), including the legacy
+Cyrillic filter and subtitle recovery. `Build` defaults to Russian when no
+source is supplied.
+
+Steam inspection with no locale selection checks the full catalog. The
+standalone extraction and local staging defaults remain the original five
+locales. Pass an explicit list for other selections. The combined Steam and
+staging/export workflows require both Windows content sets for each requested
+locale. A base-only installation, older manifest, or incomplete WolvenKit
+tree can therefore fail with the missing locale and archive or JSON path.
+Missing counterpart resources or token IDs within an otherwise available
+reference leave the corresponding XLIFF targets empty. Steam may require
+authorized access to both depots. The catalog does not cover macOS depots
+or speech packs.
+
 ## Remaining gaps by adapter
 
 - **Cyberpunk:** Archive extraction and packaging require WolvenKit. The Steam
-  selection covers the supported Windows base and Phantom Liberty text
-  archives, with the established locale mapping and Russian source.
+  selection covers Windows base and Phantom Liberty text archives.
 - **Deadlock:** Steam requires authorized access. SteamTracking is English
   only. Existing artwork extraction and packaging are separate from the
   metadata-only/text-only Steam flow.

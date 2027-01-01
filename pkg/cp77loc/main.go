@@ -21,7 +21,8 @@
 //
 // xliff turns each CSV into an .xlf: engine markup becomes locked <ph> tags,
 // the context column a <note>, and a filled translation a target in state
-// needs-review-translation. Rows with no Cyrillic text are left out.
+// needs-review-translation. The Russian-source workflow leaves out rows
+// without Cyrillic text.
 //
 // ref pairs two language folders of one JSON tree (e.g. ru-ru and en-us) into
 // reference XLIFF: the same units, ids and paths as xliff over the ru export,
@@ -460,7 +461,7 @@ func ExportXLIFFContext(ctx ctxpkg.Context, in, out, srcLang, tgtLang string) er
 		f := &xliff.File{Original: filepath.ToSlash(rel), SourceLang: srcLang, TargetLang: tgtLang}
 		for _, r := range rows {
 			src := cyberpunk2077.Pieces(r.Source)
-			if !cyberpunk2077.HasCyrillicText(src) {
+			if (srcLang == "ru" || srcLang == "") && !cyberpunk2077.HasCyrillicText(src) {
 				skipped++
 				continue
 			}
@@ -513,10 +514,10 @@ func cmdRef(args []string) error {
 	fl := flag.NewFlagSet("ref", flag.ExitOnError)
 	in := fl.String("in", "", "WolvenKit JSON tree holding several language folders (required)")
 	out := fl.String("out", "", "XLIFF tree to write (required)")
-	srcDir := fl.String("source-dir", "ru-ru", "language folder of the source text")
+	srcDir := fl.String("source-dir", defaultSourceLocale, "language folder of the source text")
 	refDir := fl.String("ref-lang-dir", "", "language folder of the reference translation, e.g. en-us (required)")
-	srcLang := fl.String("source-lang", "ru", "source language code")
-	tgtLang := fl.String("target-lang", "en", "target language code")
+	srcLang := fl.String("source-lang", "", "source language code (defaults to the stock folder's XLIFF tag)")
+	tgtLang := fl.String("target-lang", "", "target language code (defaults to the reference folder's XLIFF tag)")
 	extra := fl.String("extra-from", "", "language folder (e.g. cz-cz) whose real text makes VO-placeholder-only source strings units too")
 	required(fl, args, "in", "out", "ref-lang-dir")
 	return ExportReference(ReferenceOptions{
@@ -527,6 +528,7 @@ func cmdRef(args []string) error {
 
 // ReferenceOptions selects two stock language folders. ExtraFrom optionally
 // names a third folder used to fill VO-placeholder-only source text.
+// Empty language tags are inferred for official stock locales.
 type ReferenceOptions struct {
 	Input, Output, SourceDir, ReferenceDir, SourceLang, TargetLang, ExtraFrom string
 }
@@ -541,12 +543,18 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 	if opts.Input == "" || opts.Output == "" || opts.SourceDir == "" || opts.ReferenceDir == "" {
 		return errors.New("reference export requires an input tree, output directory and two language folders")
 	}
-	return exportStockXLIFF(ctx, opts, sourceResources(opts.SourceDir))
+	if opts.SourceLang == "" {
+		opts.SourceLang = stockLocales[opts.SourceDir].language
+	}
+	if opts.TargetLang == "" {
+		opts.TargetLang = stockLocales[opts.ReferenceDir].language
+	}
+	return exportStockXLIFF(ctx, opts, sourceResources(opts.SourceDir), opts.SourceDir == defaultSourceLocale)
 }
 
 // An empty ReferenceDir writes source-only XLIFF using the same units as a
 // reference export, including any text taken from ExtraFrom.
-func exportStockXLIFF(ctx ctxpkg.Context, opts ReferenceOptions, selectSource func(string) bool) error {
+func exportStockXLIFF(ctx ctxpkg.Context, opts ReferenceOptions, selectSource func(string) bool, legacyRussian bool) error {
 	var files, units, targets, loose, noRef, missing int
 	var sk skipped
 	detail := opts.ReferenceDir
@@ -593,7 +601,7 @@ func exportStockXLIFF(ctx ctxpkg.Context, opts ReferenceOptions, selectSource fu
 		x := &xliff.File{Original: filepath.ToSlash(csvRel(rel)), SourceLang: opts.SourceLang, TargetLang: opts.TargetLang, LooseTargetCodes: opts.ReferenceDir != ""}
 		for _, r := range rows {
 			src := cyberpunk2077.Pieces(r.Source)
-			if _, isExtra := ex[r.ID]; !isExtra && !cyberpunk2077.HasCyrillicText(src) {
+			if _, isExtra := ex[r.ID]; legacyRussian && !isExtra && !cyberpunk2077.HasCyrillicText(src) {
 				continue
 			}
 			u := xliff.Unit{ID: r.ID, Note: r.Context, Source: toXLIFF(src)}
@@ -695,9 +703,13 @@ func Verify(in string) error {
 
 // VerifyContext is Verify with optional progress reporting.
 func VerifyContext(ctx ctxpkg.Context, in string) error {
+	return verifyResources(ctx, in, isJSONResource)
+}
+
+func verifyResources(ctx ctxpkg.Context, in string, match func(string) bool) error {
 	var files, strs int
 	var bad []string
-	phase, err := filewalk.Process(ctx, in, progress.Verify, "", isJSONResource, func(rel string, phase *progress.Tracker) error {
+	phase, err := filewalk.Process(ctx, in, progress.Verify, "", match, func(rel string, phase *progress.Tracker) error {
 		b, err := os.ReadFile(filepath.Join(in, rel))
 		if err != nil {
 			return err

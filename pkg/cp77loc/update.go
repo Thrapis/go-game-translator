@@ -123,8 +123,8 @@ func cmdUpdate(args []string) error {
 	in := fl.String("in", "", "WolvenKit JSON tree holding the new source text (required)")
 	prev := fl.String("prev", "", "XLIFF tree of the previous version whose translations to carry over (required)")
 	out := fl.String("out", "", "XLIFF tree to write (required)")
-	srcDir := fl.String("source-dir", "ru-ru", "language folder of the source text")
-	srcLang := fl.String("source-lang", "ru", "source language code")
+	srcDir := fl.String("source-dir", defaultSourceLocale, "language folder of the source text")
+	srcLang := fl.String("source-lang", "", "source language code (defaults to the stock folder's XLIFF tag)")
 	tgtLang := fl.String("target-lang", "be", "target language code")
 	changed := fl.String("changed", "drop", "units whose source changed: drop the old translation, or keep it as needs-adaptation")
 	delta := fl.String("delta", "", "CSV tree to write the units that still need a translation into")
@@ -157,6 +157,9 @@ func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 	if opts.Input == "" || opts.Previous == "" || opts.Output == "" || opts.SourceDir == "" {
 		return fmt.Errorf("update requires input, previous and output directories and a source language folder")
 	}
+	if opts.SourceLang == "" {
+		opts.SourceLang = stockLocales[opts.SourceDir].language
+	}
 	var files, units, need, filled, dropped, rejected int
 	var st carryStats
 	var sk skipped
@@ -175,7 +178,7 @@ func UpdateContext(ctx ctxpkg.Context, opts UpdateOptions) error {
 		var src []xliff.Unit
 		for _, r := range rows {
 			ps := cyberpunk2077.Pieces(r.Source)
-			if _, isExtra := ex[r.ID]; !isExtra && !cyberpunk2077.HasCyrillicText(ps) {
+			if _, isExtra := ex[r.ID]; opts.SourceDir == defaultSourceLocale && !isExtra && !cyberpunk2077.HasCyrillicText(ps) {
 				continue
 			}
 			byID[r.ID] = r

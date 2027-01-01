@@ -22,11 +22,6 @@ import (
 
 const extractionLanguages = "cz-cz,en-us,ru-ru,pl-pl,ua-ua"
 
-var stockLocales = map[string]struct{ language, suffix string }{
-	"cz-cz": {"cs", "cs"}, "en-us": {"en", "en"}, "ru-ru": {"ru", "ru"},
-	"pl-pl": {"pl", "pl"}, "ua-ua": {"uk", "ua"},
-}
-
 type localizationArchive struct {
 	part, lang, suffix string
 }
@@ -115,7 +110,7 @@ func extractLocalization(ctx ctxpkg.Context, in, out string, archives []localiza
 		name := filepath.Join(in, filepath.FromSlash(archive.path()))
 		info, err := os.Stat(name)
 		if err != nil {
-			return err
+			return fmt.Errorf("read Cyberpunk %s text archive for %s: %w", archive.part, archive.lang, err)
 		}
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("expected a regular archive file: %s", name)

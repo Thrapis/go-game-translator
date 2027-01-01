@@ -26,10 +26,26 @@ func TestBuildRequiresLocaleDirectory(t *testing.T) {
 }
 
 func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
+	for _, tt := range []struct{ name, source, destination string }{
+		{"default Russian to Polish", "", "pl-pl"},
+		{"English to Japanese", "en-us", "jp-jp"},
+		{"Japanese in its own slot", "jp-jp", "jp-jp"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testBuildLocale(t, tt.source, tt.destination)
+		})
+	}
+}
+
+func testBuildLocale(t *testing.T, source, destination string) {
+	t.Helper()
 	dir := t.TempDir()
 	opts := BuildOptions{
 		Raw: filepath.Join(dir, "raw"), XLIFF: filepath.Join(dir, "xliff"),
-		DestinationLocale: "pl-pl", Output: filepath.Join(dir, "custom.archive"),
+		SourceLocale: source, DestinationLocale: destination, Output: filepath.Join(dir, "custom.archive"),
+	}
+	if source == "" {
+		source = "ru-ru"
 	}
 	const stem = "onscreens/example"
 	const base = "base/localization/"
@@ -50,7 +66,7 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 "maleVariant": "Polish male"
 }]}}}}}`
 	for _, root := range []string{base, expansion} {
-		for lang, data := range map[string]string{"ru-ru": rawRU, "pl-pl": rawPL} {
+		for lang, data := range map[string]string{destination: rawPL, source: rawRU} {
 			path := filepath.Join(opts.Raw, filepath.FromSlash(root+lang+"/"+stem+jsonExt))
 			if err := writeFile(path, []byte(data)); err != nil {
 				t.Fatal(err)
@@ -58,7 +74,7 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 		}
 	}
 	// A stale binary already next to the stock JSON must never be packed.
-	stale := filepath.Join(opts.Raw, filepath.FromSlash(base+"pl-pl/"+stem+".json"))
+	stale := filepath.Join(opts.Raw, filepath.FromSlash(base+destination+"/"+stem+".json"))
 	if err := writeFile(stale, []byte("CR2W stale")); err != nil {
 		t.Fatal(err)
 	}
@@ -70,8 +86,9 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 		expansion: `<trans-unit id="1"><source>Russian female</source><target>Belarusian expansion</target></trans-unit>
 <trans-unit id="1@male"><source>Russian male</source></trans-unit>`,
 	} {
-		path := filepath.Join(opts.XLIFF, filepath.FromSlash(root+"ru-ru/"+stem+".xlf"))
-		data := `<xliff version="1.2"><file source-language="ru" target-language="be"><body>` + units + `</body></file></xliff>`
+		path := filepath.Join(opts.XLIFF, filepath.FromSlash(root+source+"/"+stem+".xlf"))
+		data := `<xliff version="1.2"><file source-language="` + stockLocales[source].language +
+			`" target-language="be"><body>` + units + `</body></file></xliff>`
 		if err := writeFile(path, []byte(data)); err != nil {
 			t.Fatal(err)
 		}
@@ -99,8 +116,8 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 			})
 		case "pack":
 			want := map[string]string{
-				base + "pl-pl/" + stem + ".json":      "Belarusian base",
-				expansion + "pl-pl/" + stem + ".json": "Belarusian expansion",
+				base + destination + "/" + stem + ".json":      "Belarusian base",
+				expansion + destination + "/" + stem + ".json": "Belarusian expansion",
 			}
 			got := map[string]string{}
 			if err := walkFiles(args[1], func(rel string) error {
@@ -129,6 +146,9 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 	ctx := progress.WithObserver(t.Context(), func(u progress.Update) { updates = append(updates, u) })
 	got, err := build(ctx, opts, run)
 	want := BuildResult{Archive: opts.Output, Included: 3, Missing: 1, Resources: 2}
+	if source == destination {
+		want.Included, want.Missing = 4, 0
+	}
 	if err != nil || got != want {
 		t.Fatalf("build = %+v, %v; want %+v", got, err, want)
 	}
@@ -142,8 +162,8 @@ func TestBuildPortsAndPacksSelectedLocale(t *testing.T) {
 		}
 	}
 	wantPacking := []progress.Update{
-		{Phase: progress.Package, Detail: "pl-pl"},
-		{Phase: progress.Package, Detail: "pl-pl", Done: true},
+		{Phase: progress.Package, Detail: destination},
+		{Phase: progress.Package, Detail: destination, Done: true},
 	}
 	if !slices.Equal(packing, wantPacking) {
 		t.Fatalf("WolvenKit packing updates = %+v; want %+v", packing, wantPacking)

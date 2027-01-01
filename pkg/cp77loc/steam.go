@@ -3,6 +3,7 @@ package cp77loc
 import (
 	ctxpkg "context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -35,7 +36,11 @@ type SteamText struct {
 
 // InspectSteamText selects archives using manifest metadata only.
 func InspectSteamText(ctx ctxpkg.Context, opts SteamTextOptions) (*SteamText, error) {
-	archives, err := selectedArchives(opts.Locales)
+	locales := opts.Locales
+	if len(locales) == 0 {
+		locales = slices.Sorted(maps.Keys(stockLocales))
+	}
+	archives, err := selectedArchives(locales)
 	if err != nil {
 		return nil, err
 	}
@@ -69,7 +74,8 @@ func InspectSteamText(ctx ctxpkg.Context, opts SteamTextOptions) (*SteamText, er
 			}
 			file, err := depot.FileInfo(archive.path())
 			if err != nil {
-				return nil, fmt.Errorf("select Cyberpunk %s text: %w", spec.part, err)
+				return nil, fmt.Errorf("select Cyberpunk %s text for %s from depot %d, manifest %d: %w",
+					spec.part, archive.lang, spec.depot, depot.ManifestID(), err)
 			}
 			selection.Paths = append(selection.Paths, file.Path)
 			text.files = append(text.files, SteamTextFile{file, spec.depot, depot.ManifestID()})
