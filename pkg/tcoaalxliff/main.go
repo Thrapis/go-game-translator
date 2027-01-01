@@ -73,14 +73,29 @@ func ExportXLIFFContext(ctx context.Context, source, target, out, sourceLang, ta
 	return run(ctx, source, target, out, sourceLang, targetLang, reference)
 }
 
+// ExportSourceXLIFF produces untranslated XLIFF from canonical dialogue TXT.
+// The paths and row IDs match those from ExportXLIFFContext for the same source.
+func ExportSourceXLIFF(ctx context.Context, source, out, sourceLang, targetLang string) error {
+	if source == "" || out == "" {
+		return fmt.Errorf("source XLIFF export requires a source TXT and an output directory")
+	}
+	return run(ctx, source, "", out, sourceLang, targetLang, false)
+}
+
 func run(ctx context.Context, sourcePath, targetPath, outDir, srcLang, tgtLang string, reference bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	src, err := load(sourcePath)
 	if err != nil {
 		return err
 	}
-	tgt, err := load(targetPath)
-	if err != nil {
-		return err
+	var tgt *tcoaaltxt.Doc
+	if targetPath != "" {
+		tgt, err = load(targetPath)
+		if err != nil {
+			return err
+		}
 	}
 	files, err := buildFiles(ctx, src, tgt, srcLang, tgtLang)
 	if err != nil {
@@ -92,6 +107,9 @@ func run(ctx context.Context, sourcePath, targetPath, outDir, srcLang, tgtLang s
 	var units, targets, dropped int
 	phase := progress.Start(ctx, progress.XLIFF, tgtLang, progress.Files, len(files))
 	for _, f := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if reference {
 			f.LooseTargetCodes = true
 			for i := range f.Units {
@@ -139,20 +157,31 @@ func load(path string) (*tcoaaltxt.Doc, error) {
 	return d, nil
 }
 
-// buildFiles pairs the slots of two documents with the same layout into one
-// xliff.File per distinct section, in order of first appearance.
+// buildFiles splits the source into one XLIFF per section, pairing slots with
+// the target document when supplied.
 func buildFiles(ctx context.Context, src, tgt *tcoaaltxt.Doc, srcLang, tgtLang string) ([]*xliff.File, error) {
-	se, te := src.Entries(), tgt.Entries()
-	if len(se) != len(te) {
-		return nil, fmt.Errorf("source has %d translatable rows, target %d: not the same document", len(se), len(te))
+	se := src.Entries()
+	var te []tcoaaltxt.Entry
+	if tgt != nil {
+		te = tgt.Entries()
+		if len(se) != len(te) {
+			return nil, fmt.Errorf("source has %d translatable rows, target %d: not the same document", len(se), len(te))
+		}
 	}
 	var files []*xliff.File
 	bySection := map[string]*xliff.File{}
 	phase := progress.Start(ctx, progress.Convert, tgtLang, progress.Entries, len(se))
 	for i, s := range se {
-		t := te[i]
-		if s.Section != t.Section || s.Tag != t.Tag {
-			return nil, fmt.Errorf("row %d: source is %s %s, target is %s %s: not the same document", i, s.Section, s.Tag, t.Section, t.Tag)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		var translation string
+		if tgt != nil {
+			t := te[i]
+			if s.Section != t.Section || s.Tag != t.Tag {
+				return nil, fmt.Errorf("row %d: source is %s %s, target is %s %s: not the same document", i, s.Section, s.Tag, t.Section, t.Tag)
+			}
+			translation = t.Value
 		}
 		if skipped[s.Section] || strings.TrimSpace(s.Value) == "" {
 			phase.Advance()
@@ -169,8 +198,8 @@ func buildFiles(ctx context.Context, src, tgt *tcoaaltxt.Doc, srcLang, tgtLang s
 			note = s.Tag
 		}
 		u := xliff.Unit{ID: strconv.Itoa(s.Index), Note: note, Source: toXLIFF(tcoaal.Pieces(s.Value))}
-		if strings.TrimSpace(t.Value) != "" {
-			u.Target = toXLIFF(tcoaal.Pieces(t.Value))
+		if strings.TrimSpace(translation) != "" {
+			u.Target = toXLIFF(tcoaal.Pieces(translation))
 			u.State = "needs-review-translation"
 		}
 		f.Units = append(f.Units, u)

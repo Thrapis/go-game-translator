@@ -6,6 +6,7 @@ import (
 	"context"
 	"crypto/sha1"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -19,14 +20,18 @@ import (
 )
 
 func TestResolveAnonymousManifest(t *testing.T) {
-	testResolveManifest(t, steamAccount{})
+	testResolveManifest(t, steamAccount{}, 1)
 }
 
 func TestResolveAccountManifest(t *testing.T) {
-	testResolveManifest(t, steamAccount{name: "fixture-account", refresh: []byte("fixture-token")})
+	testResolveManifest(t, steamAccount{name: "fixture-account", refresh: []byte("fixture-token")}, 1)
 }
 
-func testResolveManifest(t *testing.T, account steamAccount) {
+func TestResolveManifestReportsDepotAccessDenied(t *testing.T) {
+	testResolveManifest(t, steamAccount{}, 15)
+}
+
+func testResolveManifest(t *testing.T, account steamAccount, keyResult uint64) {
 	t.Helper()
 	server := httptest.NewServer(websocket.Handler(func(conn *websocket.Conn) {
 		const steamID = 0x01A0000000001234
@@ -108,8 +113,10 @@ func testResolveManifest(t *testing.T, account steamAccount) {
 				app := append(fixtureNumber(1, 9), fixtureBytes(5, []byte(appinfo))...)
 				body = fixtureBytes(1, app)
 			case 5438:
-				body = append(fixtureNumber(1, 1), fixtureNumber(2, 10)...)
-				body = append(body, fixtureBytes(3, fixtureKey)...)
+				body = append(fixtureNumber(1, keyResult), fixtureNumber(2, 10)...)
+				if keyResult == 1 {
+					body = append(body, fixtureBytes(3, fixtureKey)...)
+				}
 			case 151:
 				want := append(fixtureNumber(1, 9), fixtureNumber(2, 10)...)
 				want = append(want, fixtureNumber(3, 20)...)
@@ -143,6 +150,9 @@ func testResolveManifest(t *testing.T, account steamAccount) {
 				t.Error(err)
 				return
 			}
+			if messages[0] == 5438 && keyResult != 1 {
+				break
+			}
 		}
 	}))
 	defer server.Close()
@@ -154,6 +164,13 @@ func testResolveManifest(t *testing.T, account steamAccount) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	ref, key, cell, err := resolveDepot(ctx, server.Client(), conn, 9, ManifestRef{DepotID: 10}, account)
+	if keyResult != 1 {
+		var denied *AccessDeniedError
+		if !errors.As(err, &denied) || denied.AppID != 9 || denied.DepotID != 10 || denied.Result != keyResult {
+			t.Fatalf("want typed depot access denial, got %v", err)
+		}
+		return
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

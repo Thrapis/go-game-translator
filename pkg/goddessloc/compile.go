@@ -57,6 +57,9 @@ func CompileContext(ctx context.Context, opts CompileOptions) error {
 	if (opts.Config == "") != (opts.ConfigOutput == "") {
 		return fmt.Errorf("-config and -config-out must be supplied together")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var updatedConfig []byte
 	if opts.Config != "" {
 		original, err := os.ReadFile(opts.Config)
@@ -92,13 +95,16 @@ func CompileContext(ctx context.Context, opts CompileOptions) error {
 	if len(targets) == 0 {
 		return fmt.Errorf("no Belarusian translations in %s", opts.XLIFF)
 	}
-	paths, err := filepath.Glob(filepath.Join(opts.Raw, "DA_LocalizeTextData_*.uasset"))
+	paths, err := filepath.Glob(filepath.Join(opts.Raw, textPrefix+"*.uasset"))
 	if err != nil {
 		return err
 	}
 	replacements := make(map[string][]byte)
 	convert := progress.Start(ctx, progress.Convert, "text tables", progress.Files, len(paths))
 	for _, path := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -117,6 +123,9 @@ func CompileContext(ctx context.Context, opts CompileOptions) error {
 		return fmt.Errorf("%d translated units have no matching asset text key", len(targets))
 	}
 	convert.Finish()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.Mkdir(opts.Output, 0755); err != nil {
 		return err
 	}
@@ -126,11 +135,17 @@ func CompileContext(ctx context.Context, opts CompileOptions) error {
 	}
 	publish := progress.Start(ctx, progress.Publish, "", progress.Files, outputs)
 	for name, data := range replacements {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := publish.Step(os.WriteFile(filepath.Join(opts.Output, name), data, 0644)); err != nil {
 			return err
 		}
 	}
 	if updatedConfig != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		file, err := os.OpenFile(opts.ConfigOutput, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
 			return err

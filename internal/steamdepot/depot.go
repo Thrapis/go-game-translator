@@ -15,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/url"
 	"os"
@@ -117,40 +118,97 @@ func (d *Depot) Files() []File {
 // in the loaded manifest. It uses the same path rules as OpenFile and makes
 // no network requests.
 func (d *Depot) FileFingerprint(path string) (string, error) {
+	info, err := d.FileInfo(path)
+	return info.Fingerprint, err
+}
+
+// FileInfo holds the normalized manifest path, uncompressed size in bytes and
+// lowercase SHA-1 fingerprint. Getting it does not fetch file content.
+type FileInfo struct {
+	File
+	Fingerprint string
+}
+
+// FileInfo looks up file metadata using the same path rules as OpenFile.
+func (d *Depot) FileInfo(path string) (FileInfo, error) {
 	path, err := localPath(path)
 	if err != nil {
-		return "", err
+		return FileInfo{}, err
 	}
 	file, err := d.manifestFile(path)
 	if err != nil {
-		return "", err
+		return FileInfo{}, err
 	}
-	return hex.EncodeToString(file.hash[:]), nil
+	return FileInfo{File: file.File, Fingerprint: hex.EncodeToString(file.hash[:])}, nil
 }
 
 // Download downloads exactly the requested files into a new directory under
 // parent. The caller owns the returned directory. On error, any staging
 // directory created by this call is removed.
-func (d *Depot) Download(ctx context.Context, parent string, paths []string) (dir string, err error) {
-	if len(paths) == 0 {
-		return "", errors.New("at least one depot file path is required")
+func (d *Depot) Download(ctx context.Context, parent string, paths []string) (string, error) {
+	return download(ctx, parent, []Selection{{Depot: d, Paths: paths}}, false)
+}
+
+// Selection identifies the files to acquire from an already opened manifest.
+type Selection struct {
+	Depot *Depot
+	Paths []string
+}
+
+// DownloadSelected stages files from one or more depots in one new directory.
+// Progress counts bytes after whole-file verification, including across depots.
+// The caller owns the returned directory; on failure no directory is retained.
+func DownloadSelected(ctx context.Context, parent string, selections []Selection) (string, error) {
+	return download(ctx, parent, selections, true)
+}
+
+func download(ctx context.Context, parent string, selections []Selection, countBytes bool) (dir string, err error) {
+	type selectedFile struct {
+		depot *Depot
+		file  depotFile
 	}
-	selected := make([]depotFile, 0, len(paths))
-	seen := make(map[string]bool, len(paths))
-	for _, path := range paths {
-		path, err := localPath(path)
-		if err != nil {
+	var selected []selectedFile
+	seen := make(map[string]selectedFile)
+	var total int64
+	for _, selection := range selections {
+		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if seen[path] {
-			continue
+		if selection.Depot == nil {
+			return "", errors.New("download requires an open depot")
 		}
-		file, err := d.fileWithLayout(path)
-		if err != nil {
-			return "", err
+		for _, path := range selection.Paths {
+			path, err := localPath(path)
+			if err != nil {
+				return "", err
+			}
+			key := path
+			if countBytes {
+				key = strings.ToLower(path)
+			}
+			if previous, ok := seen[key]; ok {
+				if previous.depot != selection.Depot || previous.file.Path != path {
+					return "", fmt.Errorf("conflicting depot file path %q", path)
+				}
+				continue
+			}
+			file, err := selection.Depot.fileWithLayout(path)
+			if err != nil {
+				return "", err
+			}
+			item := selectedFile{selection.Depot, file}
+			seen[key] = item
+			selected = append(selected, item)
+			if countBytes {
+				if file.Size > uint64(math.MaxInt64-total) {
+					return "", errors.New("Steam download size exceeds the supported range")
+				}
+				total += int64(file.Size)
+			}
 		}
-		seen[path] = true
-		selected = append(selected, file)
+	}
+	if len(selected) == 0 {
+		return "", errors.New("at least one depot file path is required")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -166,15 +224,26 @@ func (d *Depot) Download(ctx context.Context, parent string, paths []string) (di
 			}
 		}
 	}()
-	phase := progress.Start(ctx, progress.Download, "Steam", progress.Files, len(selected))
-	for _, file := range selected {
+	unit := progress.Bytes
+	if !countBytes {
+		unit, total = progress.Files, int64(len(selected))
+	}
+	phase := progress.StartCount(ctx, progress.Download, "Steam", unit, total)
+	for _, item := range selected {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if err := d.writeFile(ctx, stage, file); err != nil {
-			return "", fmt.Errorf("%s: %w", file.Path, err)
+		if err := item.depot.writeFile(ctx, stage, item.file); err != nil {
+			return "", fmt.Errorf("%s: %w", item.file.Path, err)
 		}
-		phase.Advance()
+		if countBytes {
+			phase.Add(int64(item.file.Size))
+		} else {
+			phase.Advance()
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
 	}
 	phase.Finish()
 	return stage, nil
@@ -357,6 +426,9 @@ func (d *Depot) get(ctx context.Context, path string, limit int64) ([]byte, erro
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
+		if response.StatusCode == http.StatusUnauthorized || response.StatusCode == http.StatusForbidden {
+			return nil, &AccessDeniedError{DepotID: d.id, HTTPStatus: response.StatusCode}
+		}
 		return nil, fmt.Errorf("Steam CDN returned HTTP %d", response.StatusCode)
 	}
 	return readLimited(response.Body, limit)

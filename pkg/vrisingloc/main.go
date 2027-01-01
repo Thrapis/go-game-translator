@@ -40,8 +40,11 @@ func Main() {
 	}
 }
 
-func readStock(game, language string) (table, []byte, error) {
-	path := filepath.Join(game, "VRising_Data", "StreamingAssets", "Localization", language+".json")
+func stockPath(game, language string) string {
+	return filepath.Join(game, "VRising_Data", "StreamingAssets", "Localization", language+".json")
+}
+
+func readStock(path string) (table, []byte, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return table{}, nil, err
@@ -91,6 +94,9 @@ func ExtractContext(ctx context.Context, game, out, previous string) error {
 	if game == "" || out == "" {
 		return fmt.Errorf("extract requires a game directory and an output directory")
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var old map[string]xliff.Unit
 	if previous != "" {
 		var err error
@@ -103,7 +109,7 @@ func ExtractContext(ctx context.Context, game, out, previous string) error {
 		{"be", ""}, {"uk", "Ukrainian"}, {"pl", "Polish"}, {"ru", "Russian"},
 	}
 	extract := progress.Start(ctx, progress.Extract, "stock tables", progress.Files, len(languages))
-	en, raw, err := readStock(game, "English")
+	en, raw, err := readStock(stockPath(game, "English"))
 	if err != nil {
 		return err
 	}
@@ -111,8 +117,11 @@ func ExtractContext(ctx context.Context, game, out, previous string) error {
 	files := map[string][]byte{filepath.Join("stock", "English.json"): raw}
 	references := make(map[string]map[string]string)
 	for _, lang := range languages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if lang.name != "" {
-			loc, raw, err := readStock(game, lang.name)
+			loc, raw, err := readStock(stockPath(game, lang.name))
 			if err != nil {
 				return err
 			}
@@ -128,6 +137,9 @@ func ExtractContext(ctx context.Context, game, out, previous string) error {
 	extract.Finish()
 	xliffs := progress.Start(ctx, progress.XLIFF, "", progress.Files, len(languages))
 	for _, lang := range languages {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		doc := exportDocument(en, lang.code, references[lang.code], old)
 		var b bytes.Buffer
 		dropped, err := xliff.Write(&b, &doc)
@@ -150,6 +162,9 @@ func ExtractContext(ctx context.Context, game, out, previous string) error {
 	}
 	publish := progress.Start(ctx, progress.Publish, "", progress.Files, len(files))
 	for name, data := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		path := filepath.Join(out, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0755); err != nil {
 			return err
@@ -188,11 +203,23 @@ func CompileContext(ctx context.Context, game, translation, plugin, out string) 
 	if game == "" || translation == "" || plugin == "" || out == "" {
 		return fmt.Errorf("compile requires game, translation, plugin and output paths")
 	}
+	return CompileFromStock(ctx, stockPath(game, "English"), translation, plugin, out)
+}
+
+// CompileFromStock builds the same mod using a pinned English table, such as
+// stock/English.json emitted by ExtractContext. No installed game is needed.
+func CompileFromStock(ctx context.Context, english, translation, plugin, out string) error {
+	if english == "" || translation == "" || plugin == "" || out == "" {
+		return fmt.Errorf("compile requires an English table, translation, plugin and output paths")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	units, err := loadXLIFF(translation)
 	if err != nil {
 		return err
 	}
-	en, raw, err := readStock(game, "English")
+	en, raw, err := readStock(english)
 	if err != nil {
 		return err
 	}
@@ -225,6 +252,9 @@ func CompileContext(ctx context.Context, game, translation, plugin, out string) 
 	}
 	pack := progress.Start(ctx, progress.Package, "ZIP", progress.Entries, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		w, err := z.Create(entry.name)
 		if err != nil {
 			return err
@@ -238,6 +268,9 @@ func CompileContext(ctx context.Context, game, translation, plugin, out string) 
 		return err
 	}
 	pack.Finish()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	publish := progress.Start(ctx, progress.Publish, "ZIP", progress.Files, 1)
 	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0644)
 	if err != nil {

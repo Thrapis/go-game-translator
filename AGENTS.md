@@ -59,6 +59,13 @@ live under `pkg/<name>/`. Keep existing command paths and reuse the public
 operations from their CLI adapters. Private shared implementation belongs
 under `internal/`.
 
+Game adapters own resource discovery, depot selection, paths, locale mappings,
+XLIFF identity and game-format packaging. The caller owns when to run these
+operations, snapshot and fingerprint comparisons, review and target filtering,
+and artifact handling. Expose supported operations in `pkg/` with optional
+context progress; keep Steam manifest inspection separate from content
+acquisition. See [the adapter inventory](docs/game-adapters.md).
+
 ## Architecture
 
 ### Config-driven, plugin registries

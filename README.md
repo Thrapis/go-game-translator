@@ -255,7 +255,10 @@ supplied targets reached that locale and how many were missing.
 Cyberpunk archive extraction and building use WolvenKit.CLI;
 the JSON, CSV, and XLIFF operations do not require it.
 
-For in-process work, attach an observer with `pkg/progress.WithObserver`.
+See the [game adapter inventory and Go integration guide](docs/game-adapters.md)
+for supported inputs, output layouts, Steam inspection/acquisition, and
+local-file examples. For in-process work, attach an observer with
+`pkg/progress.WithObserver`.
 See the [progress contract and adapter inventory](docs/progress.md) for phase
 IDs, measured work, and operations that remain indeterminate.
 

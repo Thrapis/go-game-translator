@@ -16,6 +16,26 @@ type Depot = steamdepot.Depot
 // File describes an entry in a depot.
 type File = steamdepot.File
 
+// FileInfo is the metadata for one file in a loaded manifest.
+type FileInfo = steamdepot.FileInfo
+
+// AccessDeniedError is returned when Steam explicitly refuses access. Use
+// errors.As through any adapter error wrapping.
+type AccessDeniedError = steamdepot.AccessDeniedError
+
+// OpenFunc opens a pinned manifest, or the current public one when the
+// manifest ID is zero. A QRLogin's Open method satisfies this signature.
+type OpenFunc func(ctx context.Context, appID, depotID uint32, manifestID uint64) (*Depot, error)
+
+// Selection identifies paths to acquire from an open depot.
+type Selection = steamdepot.Selection
+
+// DownloadSelected stages the selected paths in one new directory under
+// parent. Progress counts verified bytes. The caller owns the directory.
+func DownloadSelected(ctx context.Context, parent string, selections []Selection) (string, error) {
+	return steamdepot.DownloadSelected(ctx, parent, selections)
+}
+
 // QRLogin is a Steam Guard session that can open multiple depots.
 type QRLogin = steamdepot.QRLogin
 

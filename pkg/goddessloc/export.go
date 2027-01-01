@@ -4,6 +4,7 @@ package goddessloc
 import (
 	"bytes"
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -55,7 +56,10 @@ func ExportXLIFFContext(ctx context.Context, in, out, previous string) error {
 	return exportTables(ctx, in, out, previous)
 }
 
-func exportTables(ctx context.Context, in, out, prev string) error {
+func exportTables(ctx context.Context, in, out, prev string) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	prior := make(map[string]xliff.Unit)
 	if prev != "" {
 		data, err := os.ReadFile(prev)
@@ -76,7 +80,7 @@ func exportTables(ctx context.Context, in, out, prev string) error {
 			prior[unit.ID] = unit
 		}
 	}
-	files, err := filepath.Glob(filepath.Join(in, "DA_LocalizeTextData_*.uasset"))
+	files, err := filepath.Glob(filepath.Join(in, textPrefix+"*.uasset"))
 	if err != nil {
 		return err
 	}
@@ -95,6 +99,9 @@ func exportTables(ctx context.Context, in, out, prev string) error {
 	}
 	convert := progress.Start(ctx, progress.Convert, "text tables", progress.Files, len(files))
 	for _, path := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return err
@@ -115,6 +122,9 @@ func exportTables(ctx context.Context, in, out, prev string) error {
 	phase := progress.Start(ctx, progress.XLIFF, "", progress.Files, len(docs))
 	encoded := make([]bytes.Buffer, len(docs))
 	for i := range docs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if _, err := xliff.Write(&encoded[i], &docs[i]); err != nil {
 			return err
 		}
@@ -122,7 +132,15 @@ func exportTables(ctx context.Context, in, out, prev string) error {
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(out))
+		}
+	}()
 	for i, doc := range docs {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pair := "en-" + doc.TargetLang
 		dir := filepath.Join(out, pair)
 		if err := os.Mkdir(dir, 0755); err != nil {
@@ -134,6 +152,9 @@ func exportTables(ctx context.Context, in, out, prev string) error {
 		}
 		fmt.Printf("%s: %d units\n", name, len(doc.Units))
 		phase.Advance()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	phase.Finish()
 	return nil

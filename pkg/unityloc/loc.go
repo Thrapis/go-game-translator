@@ -106,7 +106,7 @@ func keyToken(dec *json.Decoder) (string, error) {
 // findTextAsset returns the contents of the first TextAsset named name in the
 // bundles under in.
 func findTextAsset(ctx context.Context, in, bundleFilter, name string) ([]byte, string, error) {
-	paths, err := findBundles(in, bundleFilter)
+	paths, err := findBundles(ctx, in, bundleFilter)
 	if err != nil {
 		return nil, "", err
 	}
@@ -114,6 +114,9 @@ func findTextAsset(ctx context.Context, in, bundleFilter, name string) ([]byte, 
 	for i, p := range paths {
 		if i > 0 {
 			scan.Advance()
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, "", err
 		}
 		b, err := unityfs.Open(p)
 		if err != nil {
@@ -149,8 +152,8 @@ func runExport(args []string) error {
 	fl := flag.NewFlagSet("export", flag.ExitOnError)
 	in := fl.String("in", "", "bundle folder, e.g. <game>/<Game>_Data/StreamingAssets/aa (required)")
 	out := fl.String("out", "", "output folder (required)")
-	bundle := fl.String("bundle", "data", "only bundles whose file name contains this")
-	asset := fl.String("asset", "Localization", "name of the TextAsset holding all languages")
+	bundle := fl.String("bundle", restoryUIBundle, "only bundles whose file name contains this")
+	asset := fl.String("asset", restoryUIAsset, "name of the TextAsset holding all languages")
 	fl.Parse(args)
 	if *in == "" || *out == "" {
 		fl.Usage()
@@ -246,7 +249,7 @@ func runXLIFF(args []string) error {
 	fl := flag.NewFlagSet("xliff", flag.ExitOnError)
 	in := fl.String("in", "", "Localization.json written by export (required)")
 	out := fl.String("out", "", "output .xlf file (required)")
-	source := fl.String("source", "Russian", "language table used as source")
+	source := fl.String("source", restoryUISource, "language table used as source")
 	target := fl.String("target", "", "language table(s) used as target, comma-separated, first one that has the key wins (empty = no targets)")
 	targetJSON := fl.String("target-json", "", "flat key->text JSON (e.g. a translated Belarusian) used as target instead of -target")
 	context := fl.String("context", "", "language table(s) shown to the translator as a note, comma-separated, first that has the key wins")
@@ -287,6 +290,10 @@ func ExportXLIFFContext(ctx context.Context, opts XLIFFOptions) error {
 	if err != nil {
 		return err
 	}
+	return exportUIXLIFF(ctx, raw, opts)
+}
+
+func exportUIXLIFF(ctx context.Context, raw []byte, opts XLIFFOptions) error {
 	lf, err := parseLoc(raw)
 	if err != nil {
 		return err
@@ -322,6 +329,9 @@ func ExportXLIFFContext(ctx context.Context, opts XLIFFOptions) error {
 	var targets int
 	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Entries, len(src.keys))
 	for _, k := range src.keys {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		text := src.m[k]
 		if strings.TrimSpace(text) == "" {
 			phase.Advance()
@@ -355,6 +365,9 @@ func ExportXLIFFContext(ctx context.Context, opts XLIFFOptions) error {
 	}
 	if len(dropped) > 0 {
 		fmt.Fprintf(os.Stderr, "warn: tags of %d targets do not match the source, written without target: %v\n", len(dropped), dropped)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(opts.Output), 0o755); err != nil {
 		return err

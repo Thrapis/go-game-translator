@@ -197,6 +197,7 @@ func buildFilesContext(ctx context.Context, root, source, target string) ([]outF
 	suffix := "_" + srcLang + ".txt"
 
 	var out []outFile
+	groups := make(map[string]string)
 	match := func(rel string) bool {
 		base := filepath.Base(rel)
 		return strings.HasSuffix(base, suffix) && !strings.HasPrefix(base, "closecaption_")
@@ -204,6 +205,14 @@ func buildFilesContext(ctx context.Context, root, source, target string) ([]outF
 	phase, err := filewalk.Process(ctx, srcRoot, progress.Convert, target, match, func(path string, phase *progress.Tracker) error {
 		base := filepath.Base(path)
 		name := strings.TrimSuffix(base, suffix)
+		group := strings.ToLower(name)
+		if previous, ok := groups[group]; ok {
+			return fmt.Errorf("%s and %s would produce the same XLIFF group", previous, path)
+		}
+		groups[group] = path
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		rel := filepath.Dir(path)
 		src, err := load(filepath.Join(srcRoot, path))
 		if err != nil {

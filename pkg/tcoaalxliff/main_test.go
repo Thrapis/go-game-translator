@@ -1,12 +1,56 @@
 package tcoaalxliff
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/Thrapis/go-game-translator/internal/extract/tcoaaltxt"
 	"github.com/Thrapis/go-game-translator/internal/xliff"
 )
+
+func TestExportSourceXLIFFUsesReferencePathsAndIDs(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "en.txt")
+	ref := filepath.Join(dir, "ref.txt")
+	for path, contents := range map[string]string{src: en, ref: be} {
+		if err := os.WriteFile(path, []byte(contents), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	beOut, refOut := filepath.Join(dir, "be"), filepath.Join(dir, "ref")
+	if err := ExportSourceXLIFF(t.Context(), src, beOut, "en", "be"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ExportXLIFFContext(t.Context(), src, ref, refOut, "en", "ru", true); err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range []string{"MENUS.xlf", "Map001.json.xlf", "CHOICES.xlf"} {
+		read := func(root string) *xliff.File {
+			t.Helper()
+			f, err := os.Open(filepath.Join(root, file))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer f.Close()
+			doc, _, err := xliff.Read(f)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return doc
+		}
+		source, reference := read(beOut), read(refOut)
+		if len(source.Units) != len(reference.Units) || source.Original != reference.Original {
+			t.Fatalf("mismatched export %s", file)
+		}
+		for i, unit := range source.Units {
+			if unit.Target != nil || unit.ID != reference.Units[i].ID {
+				t.Fatalf("mismatched unit: %+v, %+v", unit, reference.Units[i])
+			}
+		}
+	}
+}
 
 const en = "[VERSION]\r\n3.0.13 : abc\r\n\r\n" +
 	"[LANGUAGE]\r\nEnglish\r\n\r\n" +

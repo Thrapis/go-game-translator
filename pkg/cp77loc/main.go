@@ -541,30 +541,45 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 	if opts.Input == "" || opts.Output == "" || opts.SourceDir == "" || opts.ReferenceDir == "" {
 		return errors.New("reference export requires an input tree, output directory and two language folders")
 	}
+	return exportStockXLIFF(ctx, opts, sourceResources(opts.SourceDir))
+}
+
+// An empty ReferenceDir writes source-only XLIFF using the same units as a
+// reference export, including any text taken from ExtraFrom.
+func exportStockXLIFF(ctx ctxpkg.Context, opts ReferenceOptions, selectSource func(string) bool) error {
 	var files, units, targets, loose, noRef, missing int
 	var sk skipped
-	phase, err := filewalk.Process(ctx, opts.Input, progress.XLIFF, opts.ReferenceDir, sourceResources(opts.SourceDir), func(rel string, phase *progress.Tracker) error {
-		refRel, _ := swapSegment(rel, opts.SourceDir, opts.ReferenceDir)
+	detail := opts.ReferenceDir
+	if detail == "" {
+		detail = opts.TargetLang
+	}
+	phase, err := filewalk.Process(ctx, opts.Input, progress.XLIFF, detail, selectSource, func(rel string, phase *progress.Tracker) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		f, err := parseFile(filepath.Join(opts.Input, rel))
 		if err != nil {
 			return err
 		}
 		ref := map[string]string{}
-		switch rf, err := parseFile(filepath.Join(opts.Input, refRel)); {
-		case errors.Is(err, fs.ErrNotExist):
-			missing++
-		case err != nil:
-			return err
-		default:
-			for _, e := range rf.Entries {
-				for _, male := range []bool{false, true} {
-					text := e.Female
-					if male && e.Male != "" {
-						// Otherwise the one ungendered text serves both V variants.
-						text = e.Male
-					}
-					if text != "" && !cyberpunk2077.IsVOPlaceholder(text) && !cyberpunk2077.IsGlitchText(text) {
-						ref[e.Key(male)] = text
+		if opts.ReferenceDir != "" {
+			refRel, _ := swapSegment(rel, opts.SourceDir, opts.ReferenceDir)
+			switch rf, err := parseFile(filepath.Join(opts.Input, refRel)); {
+			case errors.Is(err, fs.ErrNotExist):
+				missing++
+			case err != nil:
+				return err
+			default:
+				for _, e := range rf.Entries {
+					for _, male := range []bool{false, true} {
+						text := e.Female
+						if male && e.Male != "" {
+							// Otherwise the one ungendered text serves both V variants.
+							text = e.Male
+						}
+						if text != "" && !cyberpunk2077.IsVOPlaceholder(text) && !cyberpunk2077.IsGlitchText(text) {
+							ref[e.Key(male)] = text
+						}
 					}
 				}
 			}
@@ -575,7 +590,7 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 			return err
 		}
 		rows, _ := exportRowsWith(f, &sk, ex)
-		x := &xliff.File{Original: filepath.ToSlash(csvRel(rel)), SourceLang: opts.SourceLang, TargetLang: opts.TargetLang, LooseTargetCodes: true}
+		x := &xliff.File{Original: filepath.ToSlash(csvRel(rel)), SourceLang: opts.SourceLang, TargetLang: opts.TargetLang, LooseTargetCodes: opts.ReferenceDir != ""}
 		for _, r := range rows {
 			src := cyberpunk2077.Pieces(r.Source)
 			if _, isExtra := ex[r.ID]; !isExtra && !cyberpunk2077.HasCyrillicText(src) {
@@ -610,8 +625,10 @@ func ExportReferenceContext(ctx ctxpkg.Context, opts ReferenceOptions) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("wrote %d units into %d files: %d with a %s reference (%d with tags differing from the source), %d without one; %d reference files missing -> %s\n",
-		units, files, targets, opts.ReferenceDir, loose, noRef, missing, opts.Output)
+	if opts.ReferenceDir != "" {
+		fmt.Printf("wrote %d units into %d files: %d with a %s reference (%d with tags differing from the source), %d without one; %d reference files missing -> %s\n",
+			units, files, targets, opts.ReferenceDir, loose, noRef, missing, opts.Output)
+	}
 	phase.Finish()
 	return nil
 }

@@ -313,47 +313,41 @@ func runXLIFFUpdate(args []string) error {
 		fl.Usage()
 		os.Exit(2)
 	}
-	prev, err := readXLIFF(*prevPath)
-	if err != nil {
-		return err
-	}
-	cur, err := readXLIFF(*newPath)
-	if err != nil {
-		return err
-	}
-
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer stop()
-
-	var tr translate.Translator
-	if !*dry {
-		log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
-		cfg := config.Lingvanex{
-			Manage: true, Address: "127.0.0.1", Port: *port, Workdir: *dir,
-			Command:       []string{"py", "./server.py"},
-			HealthTimeout: config.Duration(2 * time.Minute), StopTimeout: config.Duration(10 * time.Second),
-			RequestTimeout: config.Duration(5 * time.Minute),
-		}
-		if conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Address, strconv.Itoa(*port)), time.Second); err == nil {
-			conn.Close()
-			cfg.Manage = false // a server is already running; use it
-		}
-		srv := lingvanexsrv.New(cfg, log)
-		if err := srv.Start(ctx); err != nil {
-			return err
-		}
-		defer srv.Stop()
-		tr, err = translate.Build([]string{"lingvanex"}, translate.Options{LingvanexAddress: cfg.Address, LingvanexPort: *port, RequestTimeout: 5 * time.Minute}, log)
+	if *dry {
+		plan, err := PlanUpdate(ctx, *prevPath, *newPath)
 		if err != nil {
 			return err
 		}
+		fmt.Printf("%s: %d units; %d translations kept, %d to translate, %d gone from the game\n",
+			filepath.Base(*newPath), plan.Units, plan.Carried, plan.Pending, plan.Removed)
+		return nil
+	}
+	prev, cur, err := readUpdateSources(ctx, *prevPath, *newPath)
+	if err != nil {
+		return err
 	}
 
-	if *dry {
-		_, todo, st := planUpdate(prev, cur)
-		fmt.Printf("%s: %d units; %d translations kept, %d to translate, %d gone from the game\n",
-			filepath.Base(*newPath), len(cur.Units), st.Carried, len(todo), st.Dropped)
-		return nil
+	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+	cfg := config.Lingvanex{
+		Manage: true, Address: "127.0.0.1", Port: *port, Workdir: *dir,
+		Command:       []string{"py", "./server.py"},
+		HealthTimeout: config.Duration(2 * time.Minute), StopTimeout: config.Duration(10 * time.Second),
+		RequestTimeout: config.Duration(5 * time.Minute),
+	}
+	if conn, err := net.DialTimeout("tcp", net.JoinHostPort(cfg.Address, strconv.Itoa(*port)), time.Second); err == nil {
+		conn.Close()
+		cfg.Manage = false // a server is already running; use it
+	}
+	srv := lingvanexsrv.New(cfg, log)
+	if err := srv.Start(ctx); err != nil {
+		return err
+	}
+	defer srv.Stop()
+	tr, err := translate.Build([]string{"lingvanex"}, translate.Options{LingvanexAddress: cfg.Address, LingvanexPort: *port, RequestTimeout: 5 * time.Minute}, log)
+	if err != nil {
+		return err
 	}
 	return writeUpdate(ctx, tr, prev, cur, UpdateOptions{
 		Previous: *prevPath, Fresh: *newPath, Output: *out, State: *state, BatchSize: *batch,
@@ -373,20 +367,29 @@ type UpdateOptions struct {
 	BatchSize                      int
 }
 
+// UpdatePlan is the dry-run count for two ReStory XLIFF files.
+type UpdatePlan struct {
+	Units, Carried, Pending, Removed int
+}
+
+// PlanUpdate measures which units Update can carry forward without writing
+// output or contacting a translator.
+func PlanUpdate(ctx context.Context, previous, fresh string) (UpdatePlan, error) {
+	prev, cur, err := readUpdateSources(ctx, previous, fresh)
+	if err != nil {
+		return UpdatePlan{}, err
+	}
+	_, todo, st := planUpdate(prev, cur)
+	return UpdatePlan{Units: len(cur.Units), Carried: st.Carried, Pending: len(todo), Removed: st.Dropped}, ctx.Err()
+}
+
 // Update reads two ReStory XLIFF files and carries translations forward.
 // With a nil translator, new or changed units are left untranslated.
 func Update(ctx context.Context, tr Translator, opts UpdateOptions) error {
 	if opts.Previous == "" || opts.Fresh == "" || opts.Output == "" {
 		return fmt.Errorf("update requires previous, fresh and output XLIFF paths")
 	}
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	prev, err := readXLIFF(opts.Previous)
-	if err != nil {
-		return err
-	}
-	cur, err := readXLIFF(opts.Fresh)
+	prev, cur, err := readUpdateSources(ctx, opts.Previous, opts.Fresh)
 	if err != nil {
 		return err
 	}
@@ -394,6 +397,18 @@ func Update(ctx context.Context, tr Translator, opts UpdateOptions) error {
 		opts.State = "needs-review-translation"
 	}
 	return writeUpdate(ctx, tr, prev, cur, opts)
+}
+
+func readUpdateSources(ctx context.Context, previous, fresh string) (*xliff.File, *xliff.File, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
+	prev, err := readXLIFF(previous)
+	if err != nil {
+		return nil, nil, err
+	}
+	cur, err := readXLIFF(fresh)
+	return prev, cur, err
 }
 
 func writeUpdate(ctx context.Context, tr Translator, prev, cur *xliff.File, opts UpdateOptions) error {

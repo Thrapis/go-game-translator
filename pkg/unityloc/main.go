@@ -26,6 +26,7 @@
 package unityloc
 
 import (
+	"context"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -37,6 +38,7 @@ import (
 	"strings"
 
 	"github.com/Thrapis/go-game-translator/internal/unityfs"
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 )
 
 // Main runs the standalone unityloc CLI and may exit the process.
@@ -76,10 +78,13 @@ func usage() {
 
 // findBundles returns the .bundle files under in (or in itself if a file)
 // whose path contains the filter substring.
-func findBundles(in, filter string) ([]string, error) {
+func findBundles(ctx context.Context, in, filter string) ([]string, error) {
 	var out []string
 	err := filepath.WalkDir(in, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if !d.IsDir() && strings.HasSuffix(p, ".bundle") && strings.Contains(filepath.Base(p), filter) {
@@ -125,23 +130,38 @@ func runList(args []string) error {
 // List writes a summary of matching Unity bundles and details for the
 // requested class IDs.
 func List(in, filter string, classes []int32, out io.Writer) error {
+	return ListContext(context.Background(), in, filter, classes, out)
+}
+
+// ListContext is List with optional progress counting bundles inspected.
+func ListContext(ctx context.Context, in, filter string, classes []int32, out io.Writer) error {
 	want := map[int32]bool{}
 	for _, id := range classes {
 		want[id] = true
 	}
-	paths, err := findBundles(in, filter)
+	paths, err := findBundles(ctx, in, filter)
 	if err != nil {
 		return err
 	}
+	phase := progress.Start(ctx, progress.Verify, "Unity bundles", progress.Files, len(paths))
 	for _, p := range paths {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		b, err := unityfs.Open(p)
 		if err != nil {
-			fmt.Fprintf(out, "%s: %v\n", filepath.Base(p), err)
+			if _, err := fmt.Fprintf(out, "%s: %v\n", filepath.Base(p), err); err != nil {
+				return err
+			}
+			phase.Advance()
 			continue
 		}
 		files, err := b.Files()
 		if err != nil {
-			fmt.Fprintf(out, "%s: %v\n", filepath.Base(p), err)
+			if _, err := fmt.Fprintf(out, "%s: %v\n", filepath.Base(p), err); err != nil {
+				return err
+			}
+			phase.Advance()
 			continue
 		}
 		counts := map[int32]int{}
@@ -149,12 +169,21 @@ func List(in, filter string, classes []int32, out io.Writer) error {
 			for _, o := range f.Objects {
 				counts[o.ClassID]++
 				if want[o.ClassID] {
-					fmt.Fprintf(out, "%s\t%s\tid=%d\tclass=%d\t%dB\t%s\n", filepath.Base(p), f.Name, o.PathID, o.ClassID, o.Size, objectName(o))
+					if _, err := fmt.Fprintf(out, "%s\t%s\tid=%d\tclass=%d\t%dB\t%s\n", filepath.Base(p), f.Name, o.PathID, o.ClassID, o.Size, objectName(o)); err != nil {
+						return err
+					}
 				}
 			}
 		}
-		fmt.Fprintf(out, "%s: unity %s, %d serialized file(s), classes %v\n", filepath.Base(p), b.UnityVersion, len(files), counts)
+		if _, err := fmt.Fprintf(out, "%s: unity %s, %d serialized file(s), classes %v\n", filepath.Base(p), b.UnityVersion, len(files), counts); err != nil {
+			return err
+		}
+		phase.Advance()
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	phase.Finish()
 	return nil
 }
 
@@ -174,14 +203,27 @@ func runDump(args []string) error {
 
 // Dump writes the selected Unity object's fields as JSON.
 func Dump(in, filter string, id int64, out string) error {
+	return DumpContext(context.Background(), in, filter, id, out)
+}
+
+// DumpContext is Dump with optional progress. The bundle search stops at the
+// first match, so its total is indeterminate.
+func DumpContext(ctx context.Context, in, filter string, id int64, out string) error {
 	if in == "" || id == 0 || out == "" {
 		return fmt.Errorf("dump requires bundle input, an object path ID and an output path")
 	}
-	paths, err := findBundles(in, filter)
+	paths, err := findBundles(ctx, in, filter)
 	if err != nil {
 		return err
 	}
-	for _, p := range paths {
+	scan := progress.Start(ctx, progress.Extract, "Unity object", progress.Files, 0)
+	for i, p := range paths {
+		if i > 0 {
+			scan.Advance()
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		b, err := unityfs.Open(p)
 		if err != nil {
 			continue
@@ -203,9 +245,22 @@ func Dump(in, filter string, id int64, out string) error {
 				if err != nil {
 					return err
 				}
-				return os.WriteFile(out, data, 0o644)
+				scan.Advance()
+				scan.Finish()
+				if err := ctx.Err(); err != nil {
+					return err
+				}
+				publish := progress.Start(ctx, progress.Publish, "Unity object", progress.Files, 1)
+				if err := publish.Step(os.WriteFile(out, data, 0o644)); err != nil {
+					return err
+				}
+				publish.Finish()
+				return nil
 			}
 		}
+	}
+	if len(paths) > 0 {
+		scan.Advance()
 	}
 	return fmt.Errorf("object %d not found", id)
 }

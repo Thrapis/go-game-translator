@@ -22,13 +22,18 @@ func Compile(sourcePath, dir, out string) error {
 
 // CompileContext is Compile with optional progress reporting.
 func CompileContext(ctx context.Context, sourcePath, dir, out string) error {
-	if sourcePath == "" || dir == "" || out == "" {
-		return fmt.Errorf("compile requires a source TXT, XLIFF directory and output TXT path")
-	}
-	return compile(ctx, sourcePath, dir, out)
+	return CompileWithIdentity(ctx, sourcePath, out, dir, out)
 }
 
-func compile(ctx context.Context, sourcePath, dir, out string) error {
+// CompileWithIdentity builds dialogue TXT using identity for the mod's
+// language, credits and font settings. Output need not already exist.
+func CompileWithIdentity(ctx context.Context, sourcePath, identityPath, dir, out string) error {
+	if sourcePath == "" || identityPath == "" || dir == "" || out == "" {
+		return fmt.Errorf("compile requires source and identity TXT files, an XLIFF directory and an output path")
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	source, err := os.Open(sourcePath)
 	if err != nil {
 		return err
@@ -43,7 +48,7 @@ func compile(ctx context.Context, sourcePath, dir, out string) error {
 		return err
 	}
 	entries := settings.Extra.(*tcoaaltxt.Doc).Entries()
-	mod, err := load(out)
+	mod, err := load(identityPath)
 	if err != nil {
 		return err
 	}
@@ -69,12 +74,18 @@ func compile(ctx context.Context, sourcePath, dir, out string) error {
 	count := 0
 	phase := progress.Start(ctx, progress.Convert, "dialogue", progress.Files, len(files))
 	for _, path := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		n, err := applyXLIFF(path, entries, lines, seen)
 		if err != nil {
 			return fmt.Errorf("%s: %w", path, err)
 		}
 		count += n
 		phase.Advance()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	phase.Finish()
 	publish := progress.Start(ctx, progress.Publish, "dialogue", progress.Files, 1)

@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/Thrapis/go-game-translator/pkg/progress"
 	"github.com/klauspost/compress/zstd"
 	"github.com/ulikunitz/xz/lzma"
 )
@@ -102,6 +103,11 @@ func TestFileFingerprintReadsManifestOnly(t *testing.T) {
 		if got, err := depot.FileFingerprint(path); err != nil || got != want {
 			t.Errorf("FileFingerprint(%q) = %q, %v; want %q", path, got, err, want)
 		}
+		info, err := depot.FileInfo(path)
+		if err != nil || info.Size != uint64(len(content)) || info.Fingerprint != want ||
+			info.Path != strings.ReplaceAll(path, `\`, "/") {
+			t.Errorf("FileInfo(%q) = %+v, %v", path, info, err)
+		}
 	}
 	for _, path := range []string{"", `..\outside.txt`, "missing.txt"} {
 		if got, err := depot.FileFingerprint(path); err == nil || got != "" {
@@ -110,6 +116,49 @@ func TestFileFingerprintReadsManifestOnly(t *testing.T) {
 	}
 	if requests.Load() != 0 {
 		t.Errorf("content requests = %d; want 0", requests.Load())
+	}
+}
+
+func TestDownloadSelectedReportsOnlyVerifiedBytesAcrossDepots(t *testing.T) {
+	first, second := []byte("hello"), []byte("world!")
+	newDepot := func(name string, content []byte, corrupt bool) *Depot {
+		chunk, raw := fixtureChunk(t, content, 0)
+		url := fmt.Sprintf("/depot/10/chunk/%x", sha1.Sum(content))
+		if corrupt {
+			// Valid chunk hashes, incorrect whole-file hash.
+			content = bytes.Repeat([]byte("x"), len(content))
+		}
+		depot, _ := fixtureDepot(t, fixtureFile(name, content, chunk), map[string][]byte{
+			url: raw,
+		})
+		return depot
+	}
+	for _, corrupt := range []bool{false, true} {
+		var updates []progress.Update
+		ctx := progress.WithObserver(t.Context(), func(u progress.Update) { updates = append(updates, u) })
+		parent := t.TempDir()
+		out, err := DownloadSelected(ctx, parent, []Selection{
+			{Depot: newDepot("base/text", first, false), Paths: []string{"base/text"}},
+			{Depot: newDepot("ep/text", second, corrupt), Paths: []string{"ep/text"}},
+		})
+		if corrupt {
+			if err == nil || !strings.Contains(err.Error(), "file SHA-1") || len(updates) != 2 {
+				t.Fatalf("corrupt download: %v, progress %+v", err, updates)
+			}
+			assertEmptyDir(t, parent)
+		} else {
+			if err != nil || len(updates) != 4 || !updates[3].Done || updates[3].Completed != 11 {
+				t.Fatalf("verified download: %v, progress %+v", err, updates)
+			}
+			data, err := os.ReadFile(filepath.Join(out, "ep", "text"))
+			if err != nil || !bytes.Equal(data, second) {
+				t.Fatalf("expansion text = %q, %v", data, err)
+			}
+		}
+		if updates[0].Unit != progress.Bytes || updates[0].Total != 11 || updates[0].Completed != 0 ||
+			updates[1].Completed != 5 || updates[1].Done {
+			t.Fatalf("unexpected progress: %+v", updates)
+		}
 	}
 }
 

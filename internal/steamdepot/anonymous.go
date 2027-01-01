@@ -128,7 +128,11 @@ func (cm *steamCM) depotKey(ctx context.Context, appID, depotID uint32) ([]byte,
 		return nil, err
 	}
 	if result != resultOK || id != uint64(depotID) || len(key) != 32 {
-		return nil, fmt.Errorf("Steam did not provide a key for depot %d (result %d)", depotID, result)
+		message := fmt.Sprintf("Steam did not provide a key for depot %d (result %d)", depotID, result)
+		if isAccessDenied(result) {
+			return nil, &AccessDeniedError{AppID: appID, DepotID: depotID, Result: result, message: message}
+		}
+		return nil, errors.New(message)
 	}
 	return key, nil
 }
@@ -156,7 +160,11 @@ func (cm *steamCM) manifestCode(ctx context.Context, appID uint32, ref ManifestR
 		return 0, err
 	}
 	if reply.result != resultOK || code == 0 {
-		return 0, fmt.Errorf("Steam denied manifest access (result %d)", reply.result)
+		message := fmt.Sprintf("Steam denied manifest access (result %d)", reply.result)
+		if isAccessDenied(reply.result) {
+			return 0, &AccessDeniedError{AppID: appID, DepotID: ref.DepotID, Result: reply.result, message: message}
+		}
+		return 0, errors.New(message)
 	}
 	return code, nil
 }
@@ -254,7 +262,11 @@ func publicManifestID(ctx context.Context, client *http.Client, info []byte, hos
 	if err != nil {
 		return 0, err
 	}
-	if id != uint64(appID) || missingToken != 0 {
+	if missingToken != 0 {
+		return 0, &AccessDeniedError{AppID: appID, DepotID: depotID,
+			message: fmt.Sprintf("Steam did not grant product info access for app %d", appID)}
+	}
+	if id != uint64(appID) {
 		return 0, fmt.Errorf("Steam did not grant product info access for app %d", appID)
 	}
 	if len(vdf) == 0 {

@@ -111,22 +111,9 @@ func Extract(ctx context.Context, opts ExtractOptions) (ExtractResult, error) {
 	if opts.Progress == nil {
 		opts.Progress = io.Discard
 	}
-	requested := append([]string(nil), opts.Languages...)
-	if len(requested) == 0 {
-		requested = []string{"en", "ru", "uk", "pl"}
-		if opts.Tracking {
-			requested = []string{"en"}
-		}
-	}
-	for i, lang := range requested {
-		lang = strings.TrimSpace(lang)
-		if _, ok := gameLang[lang]; !ok {
-			return ExtractResult{}, fmt.Errorf("unknown project language %q", lang)
-		}
-		if opts.Tracking && lang != "en" {
-			return ExtractResult{}, errors.New("SteamTracking only provides English; use the Steam depot or -in for reference languages")
-		}
-		requested[i] = lang
+	requested, err := extractionLanguages(opts.Languages, opts.Tracking)
+	if err != nil {
+		return ExtractResult{}, err
 	}
 
 	var artwork func() error
@@ -237,6 +224,31 @@ func Extract(ctx context.Context, opts ExtractOptions) (ExtractResult, error) {
 	return ExtractResult{Source: source, Files: len(files)}, nil
 }
 
+func extractionLanguages(languages []string, tracking bool) ([]string, error) {
+	if len(languages) == 0 {
+		languages = []string{"en", "ru", "uk", "pl"}
+		if tracking {
+			languages = []string{"en"}
+		}
+	}
+	requested := make([]string, 0, len(languages))
+	seen := make(map[string]bool)
+	for _, lang := range languages {
+		lang = strings.TrimSpace(lang)
+		if _, ok := gameLang[lang]; !ok {
+			return nil, fmt.Errorf("unknown project language %q", lang)
+		}
+		if tracking && lang != "en" {
+			return nil, errors.New("SteamTracking only provides English; use the Steam depot or -in for reference languages")
+		}
+		if !seen[lang] {
+			seen[lang] = true
+			requested = append(requested, lang)
+		}
+	}
+	return requested, nil
+}
+
 func hasLocalizedArtwork(lang string) bool {
 	return lang == "ru" || lang == "uk" || lang == "pl"
 }
@@ -248,13 +260,7 @@ func extractLocal(ctx context.Context, input, out string, languages []string, ar
 	}
 	defer root.Close()
 	tree := root.FS()
-	var available []steamdepot.File
-	err = fs.WalkDir(tree, ".", func(path string, entry fs.DirEntry, err error) error {
-		if err == nil && entry.Type().IsRegular() {
-			available = append(available, steamdepot.File{Path: localizationPrefix + path})
-		}
-		return err
-	})
+	available, err := localTextEntries(ctx, tree, ".")
 	if err != nil {
 		return 0, err
 	}
@@ -266,6 +272,38 @@ func extractLocal(ctx context.Context, input, out string, languages []string, ar
 		files[i].source = strings.TrimPrefix(files[i].source, localizationPrefix)
 	}
 	return len(files), writeLocalization(ctx, out, tree, files, artwork)
+}
+
+func localTextEntries(ctx context.Context, tree fs.FS, dir string) ([]steamdepot.File, error) {
+	var available []steamdepot.File
+	err := fs.WalkDir(tree, dir, func(name string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.Type().IsRegular() {
+			rel := strings.TrimPrefix(name, dir+"/")
+			available = append(available, steamdepot.File{Path: localizationPrefix + rel})
+		}
+		return nil
+	})
+	return available, err
+}
+
+func validateGroups(files []localizationFile) error {
+	groups := make(map[string]string)
+	for _, file := range files {
+		lang, _, _ := strings.Cut(file.target, "/")
+		base := path.Base(file.target)
+		group := strings.ToLower(lang + "/" + strings.TrimSuffix(base, "_"+gameLang[lang]+".txt"))
+		if previous, ok := groups[group]; ok {
+			return fmt.Errorf("%s and %s would produce the same XLIFF group", previous, file.target)
+		}
+		groups[group] = file.target
+	}
+	return nil
 }
 
 func selectLocalization(available []steamdepot.File, languages []string) ([]localizationFile, error) {
@@ -349,6 +387,9 @@ func exportLocalization(ctx context.Context, out, temp string, files []localizat
 }
 
 func writeLocalization(ctx context.Context, out string, input fs.FS, files []localizationFile, artwork func() error) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if err := os.MkdirAll(filepath.Dir(out), 0755); err != nil {
 		return err
 	}
@@ -377,6 +418,9 @@ func writeLocalization(ctx context.Context, out string, input fs.FS, files []loc
 			return err
 		}
 		phase.Advance()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	phase.Finish()
 	if artwork != nil {

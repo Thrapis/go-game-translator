@@ -130,7 +130,7 @@ func dialoguePieces(s string) []xliff.Piece {
 // locateObject finds the MonoBehaviour with the given m_Name in the bundles
 // under aa and returns it with its decoded value.
 func locateObject(ctx context.Context, aa, name string) (path string, b *unityfs.Bundle, f *unityfs.File, o *unityfs.Object, v map[string]any, err error) {
-	paths, err := findBundles(aa, "")
+	paths, err := findBundles(ctx, aa, "")
 	if err != nil {
 		return "", nil, nil, nil, nil, err
 	}
@@ -138,6 +138,9 @@ func locateObject(ctx context.Context, aa, name string) (path string, b *unityfs
 	for i, p := range paths {
 		if i > 0 {
 			scan.Advance()
+		}
+		if err := ctx.Err(); err != nil {
+			return "", nil, nil, nil, nil, err
 		}
 		bu, err := unityfs.Open(p)
 		if err != nil {
@@ -171,7 +174,7 @@ func runStoryXLIFF(args []string) error {
 	fl := flag.NewFlagSet("story-xliff", flag.ExitOnError)
 	game := fl.String("game", "", "game root folder (required)")
 	out := fl.String("out", "", "output .xlf file (required)")
-	name := fl.String("db", "Restory Story", "name of the dialogue database object")
+	name := fl.String("db", restoryStoryDB, "name of the dialogue database object")
 	source := fl.String("source", "ru", "language field used as source")
 	target := fl.String("target", "", "language field used as target (empty = no targets)")
 	srcLang := fl.String("source-lang", "ru", "source language code")
@@ -213,6 +216,10 @@ func ExportStoryXLIFFContext(ctx context.Context, opts StoryOptions) error {
 	if err != nil {
 		return err
 	}
+	return exportDialogueXLIFF(ctx, db, opts)
+}
+
+func exportDialogueXLIFF(ctx context.Context, db map[string]any, opts StoryOptions) error {
 	var want []string
 	if opts.Target != "" {
 		want = append(want, opts.Target)
@@ -225,6 +232,9 @@ func ExportStoryXLIFFContext(ctx context.Context, opts StoryOptions) error {
 	var targets int
 	phase := progress.Start(ctx, progress.XLIFF, opts.TargetLang, progress.Entries, len(lines))
 	for _, l := range lines {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		u := xliff.Unit{ID: l.ID, Source: dialoguePieces(l.Text[opts.Source])}
 		if l.Speaker != "" {
 			u.Note = "Speaker: " + l.Speaker
@@ -243,6 +253,9 @@ func ExportStoryXLIFFContext(ctx context.Context, opts StoryOptions) error {
 	}
 	if len(dropped) > 0 {
 		fmt.Fprintf(os.Stderr, "warn: tags of %d targets do not match the source, written without target: %v\n", len(dropped), dropped)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(opts.Output), 0o755); err != nil {
 		return err

@@ -37,6 +37,13 @@ func TestCompileUsesEnglishFallbackAndKeepsModIdentity(t *testing.T) {
 		}
 	}
 	check()
+	fresh := filepath.Join(dir, "fresh.txt")
+	if err := CompileWithIdentity(t.Context(), source, mod, dir, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if contents, err := os.ReadFile(fresh); err != nil || string(contents) != want {
+		t.Fatalf("new mod = %q, err = %v; want %q", contents, err, want)
+	}
 	write(xlf, strings.Replace(document, "<source>Play", "<source>Stale", 1))
 	if err := Compile(source, dir, mod); err == nil {
 		t.Fatal("accepted a stale source")

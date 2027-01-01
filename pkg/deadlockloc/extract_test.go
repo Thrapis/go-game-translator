@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/Thrapis/go-game-translator/internal/steamdepot"
@@ -30,6 +31,51 @@ func TestSelectLocalization(t *testing.T) {
 	}
 	if _, err := selectLocalization(files, []string{"en", "pl"}); err == nil {
 		t.Fatal("expected a missing language to fail")
+	}
+}
+
+func TestStageTextUsesStablePathsAndRejectsDuplicateGroups(t *testing.T) {
+	input := t.TempDir()
+	put := func(name string) {
+		t.Helper()
+		file := filepath.Join(input, filepath.FromSlash(name))
+		if err := os.MkdirAll(filepath.Dir(file), 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(file, []byte(`"lang" { "Tokens" { "TestKey" "Some text" } }`), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("en/sub/test_english.txt")
+	put("en/closecaption_english.txt")
+	put("ru/sub/test_russian.txt")
+	discovered, err := DiscoverText(t.Context(), input, []string{"en", "ru"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), "text")
+	files, err := StageText(t.Context(), input, out, []string{"en", "ru"})
+	if err != nil || len(files) != 2 || files[0] != "en/sub/test_english.txt" || files[1] != "ru/sub/test_russian.txt" ||
+		!reflect.DeepEqual(files, discovered) {
+		t.Fatalf("StageText = %v, %v", files, err)
+	}
+	for _, lang := range []string{"be", "ru"} {
+		dest := filepath.Join(t.TempDir(), lang)
+		if _, err := ExportXLIFF(t.Context(), out, "en", lang, dest); err != nil {
+			t.Fatal(err)
+		}
+		data, err := os.ReadFile(filepath.Join(dest, "test.xlf"))
+		if err != nil || !strings.Contains(string(data), `id="TestKey"`) {
+			t.Fatalf("%s XLIFF = %s, %v", lang, data, err)
+		}
+	}
+	put("en/other/test_english.txt")
+	out = filepath.Join(t.TempDir(), "text")
+	if _, err := StageText(t.Context(), input, out, []string{"en", "ru"}); err == nil {
+		t.Fatal("duplicate XLIFF group accepted")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("failed stage left output: %v", err)
 	}
 }
 

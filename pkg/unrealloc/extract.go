@@ -123,7 +123,10 @@ func extractFile(tocPath, containerPath, name string, output io.Writer) error {
 	return err
 }
 
-func extractMatching(ctx context.Context, tocPath, containerPath, match, out string, directory bool) error {
+func extractMatching(ctx context.Context, tocPath, containerPath, match, out string, directory bool) (err error) {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	toc, err := openTOC(tocPath)
 	if err != nil {
 		return err
@@ -140,6 +143,9 @@ func extractMatching(ctx context.Context, tocPath, containerPath, match, out str
 	var selected []asset
 	names := make(map[string]bool)
 	err = toc.visitPaths(func(fullPath string, chunk uint32) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := path.Base(fullPath)
 		if directory {
 			dir := path.Dir(fullPath)
@@ -168,6 +174,9 @@ func extractMatching(ctx context.Context, tocPath, containerPath, match, out str
 	extract := progress.Start(ctx, progress.Extract, match, progress.Files, len(selected))
 	files := make(map[string][]byte, len(selected))
 	for _, file := range selected {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		data, err := toc.readChunk(container, file.chunk)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file.name, err)
@@ -179,11 +188,22 @@ func extractMatching(ctx context.Context, tocPath, containerPath, match, out str
 	if err := os.Mkdir(out, 0755); err != nil {
 		return err
 	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(out))
+		}
+	}()
 	publish := progress.Start(ctx, progress.Publish, match, progress.Files, len(files))
 	for name, data := range files {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if err := publish.Step(os.WriteFile(filepath.Join(out, name), data, 0644)); err != nil {
 			return err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	publish.Finish()
 	fmt.Printf("Extracted %d files into %s\n", len(files), out)

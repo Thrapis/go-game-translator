@@ -1,7 +1,10 @@
 package vrisingloc
 
 import (
+	"archive/zip"
 	"bytes"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -10,6 +13,34 @@ import (
 
 const firstID = "de5768be-d168-42f3-b253-9f0422772f17"
 const secondID = "efe43767-3ddf-4339-8d9e-e4d4c2c566e7"
+
+func TestCompileFromStockUsesPinnedEnglish(t *testing.T) {
+	dir := t.TempDir()
+	paths := map[string]string{
+		"English.json": `{"Codes":[],"Nodes":[{"Guid":"` + firstID + `","Text":"Sword"}]}`,
+		"filtered.xlf": `<xliff version="1.2"><file source-language="en" target-language="be"><body><trans-unit id="` +
+			firstID + `"><source>Sword</source><target>Меч</target></trans-unit></body></file></xliff>`,
+		"plugin.dll": "MZ fixture",
+	}
+	for name, data := range paths {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(data), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out := filepath.Join(dir, "text.zip")
+	if err := CompileFromStock(t.Context(), filepath.Join(dir, "English.json"), filepath.Join(dir, "filtered.xlf"),
+		filepath.Join(dir, "plugin.dll"), out); err != nil {
+		t.Fatal(err)
+	}
+	mod, err := zip.OpenReader(out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mod.Close()
+	if len(mod.File) != 3 || mod.File[1].Name != "VRising_Data/StreamingAssets/Localization/Belarusian.json" {
+		t.Fatalf("unexpected mod entries: %v", mod.File)
+	}
+}
 
 func TestExportCompile(t *testing.T) {
 	raw := []byte(`{"Codes":[{"Key":"</c>","Value":"</color>"}],"Nodes":[` +

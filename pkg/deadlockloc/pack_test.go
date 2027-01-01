@@ -32,15 +32,26 @@ func TestPackTargetsSkipsReviewAndRejectsOtherBrokenTargets(t *testing.T) {
 		{ID: "review", State: "needs-review-translation"},
 		{ID: "broken", State: "translated"},
 	}}
-	targets, skipped, err := packTargets(f, []xliff.Problem{{ID: "review", Reason: "old tags"}})
+	targets, skipped, err := packTargets(f, []xliff.Problem{{ID: "review", Reason: "old tags"}}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if skipped != 1 || targets["good"] != "Добра" {
 		t.Fatalf("targets = %v, skipped = %d", targets, skipped)
 	}
-	if _, _, err := packTargets(f, []xliff.Problem{{ID: "broken", Reason: "bad tags"}}); err == nil {
+	if _, _, err := packTargets(f, []xliff.Problem{{ID: "broken", Reason: "bad tags"}}, true); err == nil {
 		t.Fatal("broken non-review target was accepted")
+	}
+}
+
+func TestPackFilteredHonorsCallerSelection(t *testing.T) {
+	doc := &xliff.File{Units: []xliff.Unit{{ID: "kept", State: "needs-review-translation", Target: []xliff.Piece{{Text: "Вітаю"}}}}}
+	targets, skipped, err := packTargets(doc, nil, false)
+	if err != nil || skipped != 0 || targets["kept"] != "Вітаю" {
+		t.Fatalf("caller-selected target = %v, %d skipped, %v", targets, skipped, err)
+	}
+	if _, _, err := packTargets(doc, []xliff.Problem{{ID: "kept", Reason: "bad tags"}}, false); err == nil {
+		t.Fatal("invalid caller-selected target accepted")
 	}
 }
 

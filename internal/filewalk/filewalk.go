@@ -30,18 +30,30 @@ func Walk(root string, visit func(rel string) error) error {
 // final checks. A nil match selects all files.
 func Process(ctx context.Context, root string, phase progress.Phase, detail string, match func(string) bool, visit func(string, *progress.Tracker) error) (progress.Tracker, error) {
 	var tracker progress.Tracker
+	if err := ctx.Err(); err != nil {
+		return tracker, err
+	}
 	if !progress.Observed(ctx) {
 		err := Walk(root, func(rel string) error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
 			if match != nil && !match(rel) {
 				return nil
 			}
 			return visit(rel, &tracker)
 		})
-		return tracker, err
+		if err != nil {
+			return tracker, err
+		}
+		return tracker, ctx.Err()
 	}
 
 	var paths []string
 	err := Walk(root, func(rel string) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if match == nil || match(rel) {
 			paths = append(paths, rel)
 		}
@@ -51,13 +63,16 @@ func Process(ctx context.Context, root string, phase progress.Phase, detail stri
 		return tracker, err
 	}
 	if len(paths) == 0 {
-		return tracker, nil
+		return tracker, ctx.Err()
 	}
 	tracker = progress.Start(ctx, phase, detail, progress.Files, len(paths))
 	for _, rel := range paths {
+		if err := ctx.Err(); err != nil {
+			return tracker, err
+		}
 		if err := visit(rel, &tracker); err != nil {
 			return tracker, err
 		}
 	}
-	return tracker, nil
+	return tracker, ctx.Err()
 }

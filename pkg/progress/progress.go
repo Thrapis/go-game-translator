@@ -65,11 +65,16 @@ func Observed(ctx context.Context) bool {
 // Start emits an initial zero-work update. Start a new tracker for each phase
 // instance, even when reusing the phase ID.
 func Start(ctx context.Context, phase Phase, detail string, unit Unit, total int) Tracker {
+	return StartCount(ctx, phase, detail, unit, int64(total))
+}
+
+// StartCount is Start for counts that can exceed the platform's int range.
+func StartCount(ctx context.Context, phase Phase, detail string, unit Unit, total int64) Tracker {
 	observe, _ := ctx.Value(observerKey{}).(func(Update))
 	if observe == nil {
 		return Tracker{}
 	}
-	update := Update{Phase: phase, Detail: detail, Unit: unit, Total: int64(total)}
+	update := Update{Phase: phase, Detail: detail, Unit: unit, Total: total}
 	observe(update)
 	return Tracker{observe: observe, update: update}
 }

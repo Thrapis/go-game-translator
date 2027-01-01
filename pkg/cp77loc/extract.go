@@ -22,6 +22,11 @@ import (
 
 const extractionLanguages = "cz-cz,en-us,ru-ru,pl-pl,ua-ua"
 
+var stockLocales = map[string]struct{ language, suffix string }{
+	"cz-cz": {"cs", "cs"}, "en-us": {"en", "en"}, "ru-ru": {"ru", "ru"},
+	"pl-pl": {"pl", "pl"}, "ua-ua": {"uk", "ua"},
+}
+
 type localizationArchive struct {
 	part, lang, suffix string
 }
@@ -39,14 +44,11 @@ func (a localizationArchive) localizationDir() string {
 }
 
 func localizationArchives(languages string) ([]localizationArchive, error) {
-	suffixes := map[string]string{
-		"cz-cz": "cs", "en-us": "en", "ru-ru": "ru", "pl-pl": "pl", "ua-ua": "ua",
-	}
 	selection := strings.Split(languages, ",")
 	seen := make(map[string]bool)
 	for i, lang := range selection {
 		lang = strings.TrimSpace(lang)
-		if suffixes[lang] == "" || seen[lang] {
+		if stockLocales[lang].suffix == "" || seen[lang] {
 			return nil, fmt.Errorf("unknown or repeated localization language %q", lang)
 		}
 		selection[i], seen[lang] = lang, true
@@ -54,7 +56,7 @@ func localizationArchives(languages string) ([]localizationArchive, error) {
 	archives := make([]localizationArchive, 0, 2*len(selection))
 	for _, part := range []string{"base", "ep1"} {
 		for _, lang := range selection {
-			archives = append(archives, localizationArchive{part: part, lang: lang, suffix: suffixes[lang]})
+			archives = append(archives, localizationArchive{part: part, lang: lang, suffix: stockLocales[lang].suffix})
 		}
 	}
 	return archives, nil

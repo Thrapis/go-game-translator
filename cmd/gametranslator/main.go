@@ -13,10 +13,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/Thrapis/go-game-translator/internal/app"
-	lingvanexsrv "github.com/Thrapis/go-game-translator/internal/backend/lingvanex"
-	"github.com/Thrapis/go-game-translator/internal/config"
-	_ "github.com/Thrapis/go-game-translator/internal/plugins" // register games, formats, backends
+	"github.com/Thrapis/go-game-translator/pkg/gametranslator"
 )
 
 func main() { os.Exit(run()) }
@@ -33,37 +30,24 @@ func run() int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	cfg, err := config.Load(*cfgPath)
+	job, err := gametranslator.Load(*cfgPath)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
 	}
 
-	log := newLogger(cfg.LogLevel)
-
-	server := lingvanexsrv.New(cfg.Lingvanex, log)
-	if err := server.Start(ctx); err != nil {
-		log.Error("startup failed", "error", err)
-		return 1
-	}
-	defer func() {
-		if err := server.Stop(); err != nil {
-			log.Error("lingvanex stop failed", "error", err)
-		}
-	}()
-
-	application, err := app.New(cfg, log)
-	if err != nil {
-		log.Error("configuration error", "error", err)
-		return 1
-	}
-
-	if err := application.Run(ctx); err != nil {
-		if errors.Is(err, context.Canceled) {
+	log := newLogger(job.LogLevel())
+	if err := job.Run(ctx, log); err != nil {
+		var failure *gametranslator.RunError
+		if errors.As(err, &failure) && failure.Stage == "run failed" && errors.Is(err, context.Canceled) {
 			log.Warn("interrupted; partial output left on disk")
 			return 130
 		}
-		log.Error("run failed", "error", err)
+		if failure != nil {
+			log.Error(failure.Stage, "error", failure.Err)
+		} else {
+			log.Error("run failed", "error", err)
+		}
 		return 1
 	}
 

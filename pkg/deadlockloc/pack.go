@@ -73,6 +73,16 @@ type PackResult struct {
 
 // Pack builds, verifies and writes a Deadlock VPK.
 func Pack(ctx context.Context, opts PackOptions) (PackResult, error) {
+	return pack(ctx, opts, true)
+}
+
+// PackFiltered builds a VPK using the targets already selected by the caller.
+// XLIFF review states do not affect inclusion, and invalid targets are errors.
+func PackFiltered(ctx context.Context, opts PackOptions) (PackResult, error) {
+	return pack(ctx, opts, false)
+}
+
+func pack(ctx context.Context, opts PackOptions, skipReview bool) (PackResult, error) {
 	if opts.Project == "" || opts.Output == "" {
 		return PackResult{}, fmt.Errorf("pack requires a project and output path")
 	}
@@ -87,7 +97,7 @@ func Pack(ctx context.Context, opts PackOptions) (PackResult, error) {
 	} else if opts.Images == "" {
 		opts.Images = filepath.Join(opts.Project, "images", "be")
 	}
-	files, stringsCount, skippedCount, imageCount, err := packFiles(ctx, opts.Project, opts.XLIFF, opts.Images)
+	files, stringsCount, skippedCount, imageCount, err := packFiles(ctx, opts.Project, opts.XLIFF, opts.Images, skipReview)
 	if err != nil {
 		return PackResult{}, err
 	}
@@ -119,7 +129,7 @@ func Pack(ctx context.Context, opts PackOptions) (PackResult, error) {
 
 func errorsUsage(s string) error { return fmt.Errorf("%s", s) }
 
-func packFiles(ctx context.Context, project, xlfDir, images string) (map[string][]byte, int, int, int, error) {
+func packFiles(ctx context.Context, project, xlfDir, images string, skipReview bool) (map[string][]byte, int, int, int, error) {
 	files := map[string][]byte{}
 	xlfs, err := filepath.Glob(filepath.Join(xlfDir, "*.xlf"))
 	if err != nil {
@@ -140,7 +150,7 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 		if err != nil {
 			return nil, 0, 0, 0, err
 		}
-		targets, skipped, err := packTargets(f, problems)
+		targets, skipped, err := packTargets(f, problems, skipReview)
 		if err != nil {
 			return nil, 0, 0, 0, fmt.Errorf("%s: %w", path, err)
 		}
@@ -243,14 +253,14 @@ func packFiles(ctx context.Context, project, xlfDir, images string) (map[string]
 	return files, stringCount, skippedCount, imageCount, nil
 }
 
-func packTargets(f *xliff.File, problems []xliff.Problem) (map[string]string, int, error) {
+func packTargets(f *xliff.File, problems []xliff.Problem, skipReview bool) (map[string]string, int, error) {
 	states := map[string]string{}
 	for _, u := range f.Units {
 		states[u.ID] = u.State
 	}
 	var fatal []xliff.Problem
 	for _, problem := range problems {
-		if states[problem.ID] != "needs-review-translation" {
+		if !skipReview || states[problem.ID] != "needs-review-translation" {
 			fatal = append(fatal, problem)
 		}
 	}
@@ -260,7 +270,7 @@ func packTargets(f *xliff.File, problems []xliff.Problem) (map[string]string, in
 	targets := map[string]string{}
 	skipped := 0
 	for _, u := range f.Units {
-		if u.State == "needs-review-translation" {
+		if skipReview && u.State == "needs-review-translation" {
 			skipped++
 			continue
 		}

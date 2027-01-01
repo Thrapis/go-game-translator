@@ -29,6 +29,9 @@ func buildPatch(tocPath, casPath, edits, stem string, pak []byte) error {
 }
 
 func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, pak []byte, directory string, pairedBulk bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if !strings.HasSuffix(stem, "_P") {
 		return fmt.Errorf("Unreal patch stem must end in _P")
 	}
@@ -69,6 +72,9 @@ func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, 
 	chunks := make([]patchChunk, 0, len(entries)+1)
 	prepare := progress.Start(ctx, progress.Convert, "replacement assets", progress.Files, len(entries))
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		chunk := paths[entry.Name()]
 		isBulk := pairedBulk && chunk.id[11] == 2 && path.Ext(chunk.path) == ".ubulk"
 		if chunk.path == "" || (chunk.id[11] != 1 && !isBulk) || !entry.Type().IsRegular() {
@@ -91,6 +97,9 @@ func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, 
 		})
 	}
 	prepare.Finish()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	var sourceHeader uint32 = ^uint32(0)
 	for i := 0; i < len(ids); i += 12 {
 		if ids[i+11] == 6 && bytes.Equal(ids[i:i+8], data[56:64]) {
@@ -125,6 +134,9 @@ func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, 
 	if err != nil {
 		return err
 	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	archive.Finish()
 	parts := []struct {
 		ext  string
@@ -132,6 +144,9 @@ func buildAssetPatch(ctx context.Context, tocPath, casPath, edits, stem string, 
 	}{{".ucas", patchCAS}, {".utoc", patchTOC}, {".pak", pak}}
 	phase := progress.Start(ctx, progress.Publish, "IoStore overlay", progress.Files, len(parts))
 	for _, part := range parts {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		file, err := os.OpenFile(stem+part.ext, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0644)
 		if err != nil {
 			return err
