@@ -60,8 +60,11 @@ func runPack(args []string) error {
 // PackOptions selects the project, output VPK and optional input directories.
 // XLIFF defaults to Project/xliff/en-be-out and Images to Project/images/be.
 // TextOnly skips artwork entirely.
+// DestinationLanguage selects the stock text files to patch, using a Deadlock
+// project locale code (default "en"). XLIFF still uses English as its source.
 type PackOptions struct {
 	Project, Output, XLIFF, Images string
+	DestinationLanguage            string
 	TextOnly                       bool
 }
 
@@ -89,6 +92,12 @@ func pack(ctx context.Context, opts PackOptions, skipReview bool) (PackResult, e
 	if err := ctx.Err(); err != nil {
 		return PackResult{}, err
 	}
+	if opts.DestinationLanguage == "" {
+		opts.DestinationLanguage = "en"
+	}
+	if _, ok := gameLang[opts.DestinationLanguage]; !ok {
+		return PackResult{}, fmt.Errorf("unknown destination language %q", opts.DestinationLanguage)
+	}
 	if opts.XLIFF == "" {
 		opts.XLIFF = filepath.Join(opts.Project, "xliff", "en-be-out")
 	}
@@ -97,7 +106,7 @@ func pack(ctx context.Context, opts PackOptions, skipReview bool) (PackResult, e
 	} else if opts.Images == "" {
 		opts.Images = filepath.Join(opts.Project, "images", "be")
 	}
-	files, stringsCount, skippedCount, imageCount, err := packFiles(ctx, opts.Project, opts.XLIFF, opts.Images, skipReview)
+	files, stringsCount, skippedCount, imageCount, err := packFiles(ctx, opts, skipReview)
 	if err != nil {
 		return PackResult{}, err
 	}
@@ -129,7 +138,9 @@ func pack(ctx context.Context, opts PackOptions, skipReview bool) (PackResult, e
 
 func errorsUsage(s string) error { return fmt.Errorf("%s", s) }
 
-func packFiles(ctx context.Context, project, xlfDir, images string, skipReview bool) (map[string][]byte, int, int, int, error) {
+func packFiles(ctx context.Context, opts PackOptions, skipReview bool) (map[string][]byte, int, int, int, error) {
+	project, xlfDir, images := opts.Project, opts.XLIFF, opts.Images
+	destination := opts.DestinationLanguage
 	files := map[string][]byte{}
 	xlfs, err := filepath.Glob(filepath.Join(xlfDir, "*.xlf"))
 	if err != nil {
@@ -159,16 +170,28 @@ func packFiles(ctx context.Context, project, xlfDir, images string, skipReview b
 			text.Advance()
 			continue
 		}
-		src := filepath.Join(textRoot, "en", filepath.FromSlash(f.Original))
-		raw, err := os.ReadFile(src)
-		if err != nil {
-			return nil, 0, 0, 0, err
+		rel := filepath.ToSlash(f.Original)
+		if destination != "en" {
+			stem, ok := strings.CutSuffix(rel, "_"+gameLang["en"]+".txt")
+			if f.SourceLang != "en" || !ok {
+				return nil, 0, 0, 0, fmt.Errorf("%s: expected English-source XLIFF with an English stock file, got %q and %q", path, f.SourceLang, rel)
+			}
+			rel = stem + "_" + gameLang[destination] + ".txt"
 		}
-		content, err := applyTargets(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), targets)
+		local, err := filepath.Localize(rel)
 		if err != nil {
-			return nil, 0, 0, 0, fmt.Errorf("%s: %w", path, err)
+			return nil, 0, 0, 0, fmt.Errorf("%s: invalid destination localization path %q: %w", path, rel, err)
 		}
-		files["resource/localization/"+filepath.ToSlash(f.Original)] = content
+		stock := filepath.Join(textRoot, destination, local)
+		raw, err := os.ReadFile(stock)
+		if err != nil {
+			return nil, 0, 0, 0, fmt.Errorf("%s: reading stock text for destination language %q: %w", path, destination, err)
+		}
+		content, err := applyTargets(bytes.TrimPrefix(raw, []byte{0xef, 0xbb, 0xbf}), targets, destination != "en")
+		if err != nil {
+			return nil, 0, 0, 0, fmt.Errorf("%s: patching stock text %s: %w", path, stock, err)
+		}
+		files["resource/localization/"+rel] = content
 		stringCount += len(targets)
 		text.Advance()
 	}
@@ -336,7 +359,7 @@ func kvTokens(s string) ([]kvToken, error) {
 	return out, nil
 }
 
-func applyTargets(source []byte, targets map[string]string) ([]byte, error) {
+func applyTargets(source []byte, targets map[string]string, allowEmptyStock bool) ([]byte, error) {
 	s := string(source)
 	ts, err := kvTokens(s)
 	if err != nil {
@@ -348,16 +371,24 @@ func applyTargets(source []byte, targets map[string]string) ([]byte, error) {
 	}
 	var edits []edit
 	used := map[string]bool{}
+	depth := 0
+	var langRoot bool
 	for i := 0; i < len(ts); {
 		switch {
 		case ts[i].kind == 's' && i+1 < len(ts) && ts[i+1].kind == '{':
+			if depth == 0 {
+				langRoot = strings.EqualFold(ts[i].text, "lang")
+			}
+			depth++
 			i += 2
 		case ts[i].kind == '}':
+			depth--
 			i++
 		case ts[i].kind == 's' && i+1 < len(ts) && ts[i+1].kind == 's':
 			k := strings.ToLower(ts[i].text)
-			if value, ok := targets[k]; ok && !used[k] {
-				if strings.TrimSpace(valvekv.Unescape(ts[i+1].text)) == "" {
+			header := langRoot && depth == 1 && k == "language"
+			if value, ok := targets[k]; ok && !used[k] && !header {
+				if !allowEmptyStock && strings.TrimSpace(valvekv.Unescape(ts[i+1].text)) == "" {
 					return nil, fmt.Errorf("empty source for %s", k)
 				}
 				edits = append(edits, edit{ts[i+1].start, ts[i+1].end, escapeKV(value)})

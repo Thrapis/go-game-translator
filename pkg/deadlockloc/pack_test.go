@@ -2,15 +2,116 @@ package deadlockloc
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/Thrapis/go-game-translator/internal/xliff"
 )
 
+const packEnglish = `"lang" { "Language" "english" "Tokens" {
+	"Language" "English first"
+	"Review" "English review"
+	"Untranslated" "English untouched"
+} }`
+
+const packUkrainian = `"lang" { "Language" "ukrainian" "Tokens" {
+	"Review" "На перевірку"
+	"language" ""
+	"Untranslated" "Без змін"
+	"OnlyStock" "Лише українською"
+} }`
+
+func packFixture(t *testing.T) PackOptions {
+	t.Helper()
+	project := t.TempDir()
+	writeFile(t, filepath.Join(project, "text", "en", "ui", "main_english.txt"), packEnglish)
+	xlfDir := filepath.Join(project, "xliff", "en-be-out")
+	doc := &xliff.File{Original: "ui/main_english.txt", SourceLang: "en", TargetLang: "be", Units: []xliff.Unit{
+		{ID: "Language", Source: pieces("English first"), Target: pieces("Першы"), State: "translated"},
+		{ID: "Review", Source: pieces("English review"), Target: pieces("Правераны"), State: "needs-review-translation"},
+		{ID: "Untranslated", Source: pieces("English untouched")},
+	}}
+	var xlf bytes.Buffer
+	if _, err := xliff.Write(&xlf, doc); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(xlfDir, "main.xlf"), xlf.String())
+	return PackOptions{Project: project, Output: filepath.Join(project, "pak90_dir.vpk"), TextOnly: true}
+}
+
+func TestPackDestinationLanguage(t *testing.T) {
+	tests := []struct {
+		name, language, vpkPath, content string
+		build                            func(context.Context, PackOptions) (PackResult, error)
+		strings, skipped                 int
+	}{
+		{"default English", "", "resource/localization/ui/main_english.txt",
+			strings.Replace(packEnglish, "English first", "Першы", 1), Pack, 1, 1},
+		{"Ukrainian with review exclusion", "uk", "resource/localization/ui/main_ukrainian.txt",
+			strings.Replace(packUkrainian, `"language" ""`, `"language" "Першы"`, 1), Pack, 1, 1},
+		{"Ukrainian with caller selection", "uk", "resource/localization/ui/main_ukrainian.txt",
+			strings.NewReplacer(`"language" ""`, `"language" "Першы"`, "На перевірку", "Правераны").Replace(packUkrainian),
+			PackFiltered, 2, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := packFixture(t)
+			opts.DestinationLanguage = tt.language
+			writeFile(t, filepath.Join(opts.Project, "text", "uk", "ui", "main_ukrainian.txt"), packUkrainian)
+			result, err := tt.build(t.Context(), opts)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.Strings != tt.strings || result.Skipped != tt.skipped {
+				t.Fatalf("pack result = %+v, want %d strings and %d skipped", result, tt.strings, tt.skipped)
+			}
+			data, err := os.ReadFile(opts.Output)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := verifyVPK(data, map[string][]byte{tt.vpkPath: []byte(tt.content)}); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestPackRejectsInvalidOrMissingDestination(t *testing.T) {
+	for _, tt := range []struct {
+		name, language, stock string
+		want                  []string
+	}{
+		{"invalid code", "ukrainian", "", []string{`unknown destination language "ukrainian"`}},
+		{"missing file", "uk", "", []string{`destination language "uk"`, "main_ukrainian.txt"}},
+		{"missing token", "uk", `"lang" { "Language" "ukrainian" "Tokens" { "Review" "На перевірку" } }`,
+			[]string{"main_ukrainian.txt", "unmatched XLIFF ids: [language]"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			opts := packFixture(t)
+			opts.DestinationLanguage = tt.language
+			if tt.stock != "" {
+				writeFile(t, filepath.Join(opts.Project, "text", "uk", "ui", "main_ukrainian.txt"), tt.stock)
+			}
+			_, err := Pack(t.Context(), opts)
+			for _, want := range tt.want {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("error = %v, want %q", err, want)
+				}
+			}
+			if _, err := os.Stat(opts.Output); !os.IsNotExist(err) {
+				t.Fatalf("failed build left output: %v", err)
+			}
+		})
+	}
+}
+
 func TestApplyTargetsPreservesDocument(t *testing.T) {
 	source := []byte("\"lang\"\n{\n \"Language\" \"english\"\n \"Tokens\"\n {\n  \"A\" \"Old\"\n  \"B\" \"Keep\"\n }\n}\n")
-	got, err := applyTargets(source, map[string]string{"a": "Новы \"тэкст\"\nрадок"})
+	got, err := applyTargets(source, map[string]string{"a": "Новы \"тэкст\"\nрадок"}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -21,7 +122,7 @@ func TestApplyTargetsPreservesDocument(t *testing.T) {
 }
 
 func TestApplyTargetsRejectsMissingKey(t *testing.T) {
-	if _, err := applyTargets([]byte(`"root"{"A""value"}`), map[string]string{"missing": "x"}); err == nil {
+	if _, err := applyTargets([]byte(`"root"{"A""value"}`), map[string]string{"missing": "x"}, false); err == nil {
 		t.Fatal("missing target key was accepted")
 	}
 }

@@ -159,6 +159,27 @@ WolvenKit: wolvenKitCLI, DestinationLocale: "cz-cz", Output: archivePath}` to
 `SteamText.Download`, then calls `ExportXLIFF` for each language pair and
 `PackFiltered` with `TextOnly: true` and caller-filtered XLIFF.
 
+For a Deadlock text-only VPK, set `PackOptions.DestinationLanguage` in either
+`Pack` or `PackFiltered` to choose which stock language the mod replaces. The
+default is `en`. Use a project locale code from Deadlock's locale mapping
+(for example, `uk`, `ru`, or `pl`) and keep English as the XLIFF source. To
+replace Ukrainian, stage English stock text for XLIFF export and the
+corresponding Ukrainian stock text for packaging:
+
+| Purpose | Example project path |
+|---|---|
+| English source for XLIFF export | `text/en/ui/citadel_main_english.txt` |
+| Ukrainian stock for `DestinationLanguage: "uk"` | `text/uk/ui/citadel_main_ukrainian.txt` |
+| Resulting VPK entry | `resource/localization/ui/citadel_main_ukrainian.txt` |
+
+Keep the relative directories from the English XLIFF `original` paths.
+Projects with top-level language folders may omit `text/`. A group with
+eligible translations needs its matching destination file and token IDs;
+missing files or tokens fail the build. Untranslated tokens, excluded
+targets, and destination-only tokens retain their stock text. `Pack` skips
+targets marked `needs-review-translation`; `PackFiltered` uses the caller's
+selection regardless of review state and rejects invalid targets.
+
 For a local V Rising installation, export stock and references once and build
 from the pinned English table later:
 
