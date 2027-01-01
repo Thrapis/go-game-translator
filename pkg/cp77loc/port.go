@@ -54,8 +54,8 @@ type portGap struct {
 // one, so a male text is never copied into the female slot. A source male text
 // identical to the female one is not a distinct male text. An empty template
 // male variant is filled when the source has a distinct male text. Template
-// glitch text is a deliberate effect and is never overwritten, unless the
-// source holds readable text around the same kind of effect; a template VO
+// glitch effects are deliberate and are never overwritten, unless the source
+// holds readable text around an effect of its own; a template VO
 // placeholder is overwritten when the source has real text. Source text that is
 // empty, a VO placeholder or glitch text is never copied: those strings are not
 // translatable.
@@ -85,32 +85,36 @@ func portEntries(tmpl, from *wolvenkit.File) portResult {
 		// A template slot with nothing to mirror is emptied. A VO placeholder
 		// there is only a stub, so it is emptied only when the id has real text
 		// in some other slot of the source.
-		hasText := usable(s.Female) != "" || usable(s.Male) != ""
+		female, male := usable(s.Female), usable(s.Male)
+		hasText := female != "" || male != ""
 		leftover := func(text string) bool {
 			return text != "" && (portable(text) || (hasText && !cyberpunk2077.IsGlitchText(text)))
 		}
-		if !cyberpunk2077.IsGlitchText(e.Female) || cyberpunk2077.HasGlitchRun(usable(s.Female)) {
-			switch v := usable(s.Female); {
-			case v != "":
-				r.Tr[e.Key(false)] = v
+		canPort := func(target, source string) bool {
+			return cyberpunk2077.HasGlitchRun(source) ||
+				!cyberpunk2077.IsGlitchText(target) && !cyberpunk2077.HasGlitchRun(target)
+		}
+		if canPort(e.Female, female) {
+			switch {
+			case female != "":
+				r.Tr[e.Key(false)] = female
 			case leftover(e.Female):
 				r.Blank[e.Key(false)] = true
 				r.Emptied = append(r.Emptied, portGap{Entry: e, Why: unusableWhy(s.Female)})
 			}
 		}
-		if e.HasMale && (!cyberpunk2077.IsGlitchText(e.Male) || cyberpunk2077.HasGlitchRun(usable(s.Male))) {
-			m := usable(s.Male)
-			if m == s.Female {
-				m = "" // not a distinct male text
+		if e.HasMale && canPort(e.Male, male) {
+			if male == s.Female {
+				male = "" // not a distinct male text
 			}
 			switch {
-			case m != "":
-				r.Tr[e.Key(true)] = m
+			case male != "":
+				r.Tr[e.Key(true)] = male
 			case !leftover(e.Male):
 				// Already empty (the female text serves male V), or not ours to change.
 			default:
 				r.Blank[e.Key(true)] = true
-				if usable(s.Female) == "" {
+				if female == "" {
 					why := unusableWhy(s.Male)
 					if s.Male == "" {
 						why = unusableWhy(s.Female)

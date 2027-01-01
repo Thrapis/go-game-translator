@@ -82,8 +82,8 @@ var topLevel = []pattern{
 	{re: breakRe, typ: typeBreak},
 	{re: controlRe, typ: typeControl},
 	{re: spamRe, typ: typeSpam},
-	{find: firstGlitchRun, typ: typeGlitch},
 	{re: symbolRe, typ: typeSymbol},
+	{find: firstGlitchRun, typ: typeGlitch},
 }
 
 // inAttr applies inside a translatable attribute value (markup tags such as
@@ -94,8 +94,8 @@ var inAttr = []pattern{
 	{re: breakRe, typ: typeInnerBreak},
 	{re: controlRe, typ: typeControl},
 	{re: spamRe, typ: typeSpam},
-	{find: firstGlitchRun, typ: typeGlitch},
 	{re: symbolRe, typ: typeSymbol},
+	{find: firstGlitchRun, typ: typeGlitch},
 }
 
 type analyzer struct{}
@@ -112,7 +112,16 @@ func tokenize(s string, pats []pattern) []*markup.StringPart {
 	for len(s) > 0 {
 		first, last, typ := len(s), len(s), 0
 		for _, p := range pats {
-			if loc := p.locate(s); loc != nil && loc[0] < first {
+			loc := p.locate(s)
+			if loc == nil {
+				continue
+			}
+			// A symbol run can start in readable text and extend into
+			// the mojibake. Stop it at the glitch so that Pieces can
+			// lock the effect on its own.
+			if p.typ == typeGlitch && typ == typeSymbol && first < loc[0] && loc[0] < last {
+				last = loc[0]
+			} else if loc[0] < first || (loc[0] == first && p.typ == typeGlitch && typ == typeSymbol) {
 				first, last, typ = loc[0], loc[1], p.typ
 			}
 		}

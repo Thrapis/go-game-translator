@@ -23,7 +23,7 @@ func TestPlaceholderGaps(t *testing.T) {
 		entry("3", "", ""),
 		entry("4", "[en_us]still a placeholder", ""),
 		entry("5", "Normální text", ""),
-		entry("7", "Ã\u0082\u0083zalgo", ""),
+		entry("7", "eÌ¶Í\u0083Í\u0087", ""),
 	}}
 	got := placeholderGaps(src, other)
 	want := map[string]string{

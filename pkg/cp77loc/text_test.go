@@ -113,9 +113,12 @@ func TestStageAndExportText(t *testing.T) {
 func TestTextWorkflowWithSelectedSource(t *testing.T) {
 	raw := t.TempDir()
 	dataByLocale := map[string]string{
-		"en-us": `{"primaryKey":"1","femaleVariant":"A new scene"}`,
+		"en-us": `{"primaryKey":"1","femaleVariant":"A new scene"},
+			{"primaryKey":"2","femaleVariant":"e\u00cc\u00b6\u00cd\u0083\u00cd\u0087no_data"},
+			{"primaryKey":"3","femaleVariant":"e\u00cc\u00b6\u00cd\u0083\u00cd\u0087"}`,
 		"ru-ru": `{"primaryKey":"1","femaleVariant":"Новая сцена"}`,
-		"jp-jp": `{"primaryKey":"1","femaleVariant":"新しい場面"}`,
+		"jp-jp": `{"primaryKey":"1","femaleVariant":"新しい場面"},
+			{"primaryKey":"2","femaleVariant":"データなし\u00cc\u0083\u00cd\u0087"}`,
 	}
 	for _, part := range []string{"base", "ep1"} {
 		for locale, entry := range dataByLocale {
@@ -161,6 +164,13 @@ func TestTextWorkflowWithSelectedSource(t *testing.T) {
 				!strings.Contains(string(data), check.target) {
 				t.Fatalf("%s = %s, %v", name, data, err)
 			}
+			if !strings.Contains(string(data), `id="2"`) || strings.Contains(string(data), `id="3"`) ||
+				!strings.Contains(string(data), "</ph>no_data</source>") {
+				t.Fatalf("%s: mixed glitch must keep its readable text, and pure glitch must be omitted: %s", name, data)
+			}
+			if check.tag == "ja" && !strings.Contains(string(data), "データなし<ph") {
+				t.Fatalf("%s: Japanese reference must keep its readable text and lock its glitch: %s", name, data)
+			}
 		}
 	}
 	updated := filepath.Join(t.TempDir(), "updated")
@@ -173,7 +183,8 @@ func TestTextWorkflowWithSelectedSource(t *testing.T) {
 	path := filepath.Join(updated, "ep1", "localization", "en-us", "example.xlf")
 	data, err := os.ReadFile(path)
 	if err != nil || !strings.Contains(string(data), `source-language="en" target-language="ru"`) ||
-		!strings.Contains(string(data), `<source>A new scene</source>`) {
+		!strings.Contains(string(data), `<source>A new scene</source>`) ||
+		!strings.Contains(string(data), "</ph>no_data</source>") {
 		t.Fatalf("updated English XLIFF %s: %s, %v", path, data, err)
 	}
 }

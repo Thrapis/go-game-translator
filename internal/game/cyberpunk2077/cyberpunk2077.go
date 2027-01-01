@@ -6,6 +6,8 @@ package cyberpunk2077
 
 import (
 	"regexp"
+	"strings"
+	"unicode"
 
 	_ "github.com/Thrapis/go-game-translator/internal/extract/crowdincsv" // register "crowdin-csv"
 	"github.com/Thrapis/go-game-translator/internal/game"
@@ -105,10 +107,9 @@ func firstGlitchRun(s string) []int {
 // as Latin-1, which leaves C1 control characters in it, with nothing readable
 // around it. Such strings are never translated.
 //
-// Readable Cyrillic text next to such a run (an e-mail whose end is corrupted,
-// a title like "<zalgo>нет_данных") is translatable: Pieces locks the run as
-// a code. A single stray control character inside real text is a typo in one
-// localization rather than an effect: it is no run and stays plain text.
+// Readable text in any script next to such a run is translatable: Pieces locks
+// the run as a code. Without a run, keep the legacy distinction between short
+// corrupt fragments and the known stray control character in Russian stock.
 func IsGlitchText(s string) bool {
 	runs := glitchRuns(s)
 	if len(runs) == 0 {
@@ -119,13 +120,14 @@ func IsGlitchText(s string) bool {
 		}
 		return false
 	}
-	rest, prev := make([]byte, 0, len(s)), 0
+	prev := 0
 	for _, r := range runs {
-		rest = append(rest, s[prev:r[0]]...)
+		if strings.ContainsFunc(s[prev:r[0]], unicode.IsLetter) {
+			return false
+		}
 		prev = r[1]
 	}
-	rest = append(rest, s[prev:]...)
-	return !cyrillic.Match(rest)
+	return !strings.ContainsFunc(s[prev:], unicode.IsLetter)
 }
 
 // HasGlitchRun reports whether s contains a glitch effect, whatever else it

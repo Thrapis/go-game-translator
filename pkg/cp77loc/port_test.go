@@ -67,7 +67,7 @@ func TestPortEntries(t *testing.T) {
 }
 
 func TestPortEntriesSkipsGlitchAndPlaceholders(t *testing.T) {
-	glitch := "Ã\u0082\u0083zalgo" // contains U+0083, the mark of corrupted glitch text
+	glitch := "eÌ¶Í\u0083Í\u0087" // a glitch effect with no readable text around it
 	tmpl := &wolvenkit.File{Entries: []wolvenkit.Entry{
 		entry("1", glitch, ""),      // template text is glitch: keep it
 		entry("2", "cz f", ""),      // source text is a VO placeholder: nothing to mirror, emptied
@@ -207,14 +207,16 @@ func TestPortEntriesMixedGlitch(t *testing.T) {
 		entry("1", "e"+fx+"no_data", ""),
 		entry("2", "Ve spojitosti"+fx, ""),
 		entry("3", "e"+fx+"no_data", ""),
+		entry("4", "e"+fx, ""),
 	}}
 	from := &wolvenkit.File{Entries: []wolvenkit.Entry{
 		entry("1", "e"+fx+"няма_дадзеных", ""),
 		entry("2", "Па справе"+fx, ""),
 		entry("3", "няма", ""),
+		entry("4", "e"+fx+"No data", ""),
 	}}
 	r := portEntries(tmpl, from)
-	want := map[string]string{"1": "e" + fx + "няма_дадзеных", "2": "Па справе" + fx}
+	want := map[string]string{"1": "e" + fx + "няма_дадзеных", "2": "Па справе" + fx, "4": "e" + fx + "No data"}
 	if !reflect.DeepEqual(r.Tr, want) {
 		t.Errorf("Tr = %v\nwant %v", r.Tr, want)
 	}
